@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# Copyright 2026 Tockslip Contributors
+# SPDX-License-Identifier: Apache-2.0
+"""Pre-commit Zero-PII, Secret, Local-Path & File-Size Gate (Workflow Phase 2 Step 4)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+MAX_FILE_BYTES = 50 * 1024 * 1024
+ALLOWED_EMAIL_DOMAINS = {
+    "users.noreply.github.com",
+    "example.com",
+    "example.org",
+    "example.net",
+}
+
+PATH_PATTERNS = [
+    re.compile(r"(?<![A-Za-z0-9_])/" + r"Users/[A-Za-z0-9._-]+"),
+    re.compile(r"(?<![A-Za-z0-9_])/" + r"home/[A-Za-z0-9._-]+"),
+    re.compile(r"[A-Za-z]:\\" + r"Users\\[A-Za-z0-9._-]+"),
+]
+
+SECRET_PATTERNS = [
+    re.compile(r"AIza" + r"[0-9A-Za-z_-]{35}"),
+    re.compile(r"\bgh[pousr]_" + r"[A-Za-z0-9_]{36,}\b"),
+    re.compile(r"\bgithub_pat_" + r"[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"),
+]
+
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b")
+FORBIDDEN_NAMES = {".DS_Store", ".env", "keystore.properties", "store-attribution.local.json"}
+FORBIDDEN_EXTS = {".jks", ".keystore", ".p8", ".p12", ".pem"}
+
+
+def git_output(args: list[str]) -> str:
+    res = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    return res.stdout.strip()
+
+
+def main() -> int:
+    errors: list[str] = []
+
+    for key in ("user.email",):
+        email = git_output(["config", "--get", key]).lower()
+        if not email or not (
+            email.endswith("@users.noreply.github.com")
+            or email.endswith(".users.noreply.github.com")
+        ):
+            errors.append(
+                f"Git {key} ({email!r}) must use a neutral GitHub noreply address."
+            )
+
+    staged = git_output(["diff", "--cached", "--name-only", "--diff-filter=ACMR"])
+    for rel in staged.splitlines():
+        rel = rel.strip()
+        if not rel:
+            continue
+        p = Path(rel)
+        if p.name in FORBIDDEN_NAMES or p.suffix.lower() in FORBIDDEN_EXTS:
+            errors.append(f"Forbidden secret/OS file staged: {rel}")
+            continue
+        if not p.exists() or p.is_symlink():
+            continue
+        size = p.stat().st_size
+        if size >= MAX_FILE_BYTES:
+            errors.append(f"Staged file exceeds 50 MiB GitHub limit: {rel}")
+            continue
+
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+
+        for pat in PATH_PATTERNS:
+            if pat.search(text):
+                errors.append(f"Local OS user path detected in {rel}")
+        for pat in SECRET_PATTERNS:
+            if pat.search(text):
+                errors.append(f"Credential/secret pattern detected in {rel}")
+        for m in EMAIL_RE.finditer(text):
+            addr = m.group(0).lower()
+            dom = addr.rsplit("@", 1)[-1]
+            if dom not in ALLOWED_EMAIL_DOMAINS and not dom.endswith(".users.noreply.github.com"):
+                errors.append(f"Non-neutral email ({addr}) detected in {rel}")
+
+    if errors:
+        print("Tockslip Zero-PII pre-commit gate blocked commit:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
