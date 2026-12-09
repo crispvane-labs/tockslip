@@ -52,6 +52,7 @@ jobs:
         run: |
           ./scripts/build_macos_app.sh dist/Tockslip.app
           ./scripts/package_dmg.sh 0.1.0
+          ./scripts/smoke_test_bundle.sh dist/Tockslip.app
 
       - name: Verify zero-network App Sandbox entitlements & Zero-PII binary hygiene
         run: |
