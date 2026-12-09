@@ -13,6 +13,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     private var mainWindow: NSWindow!
     private var mainSplitView: TockslipResizableSplitView!
     private var helpWindow: NSWindow?
+    private var featuresGuideWindow: NSWindow?
     private var snapshotsWindow: NSWindow?
     private var snapshotsTableView: NSTableView?
     private var snapshotPreviewView: InertPlainTextView?
@@ -332,7 +333,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
         viewMenuItem.submenu = viewMenu
 
-        // Help Menu (Static Zero-PII Typed Search Operator Catalog)
+        // Help Menu (Static Zero-PII Typed Search Operator Catalog + Features & Usage Guide)
         let helpMenuItem = NSMenuItem()
         mainMenu.addItem(helpMenuItem)
         let helpMenu = NSMenu(title: "Help")
@@ -340,6 +341,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             withTitle: "Search Operators & Commands Reference",
             action: #selector(handleOpenHelpReference(_:)),
             keyEquivalent: "?"
+        )
+        helpMenu.addItem(.separator())
+
+        helpMenu.addItem(
+            withTitle: "Features & Usage Guide",
+            action: #selector(handleOpenFeaturesGuide(_:)),
+            keyEquivalent: ""
         )
         helpMenu.addItem(.separator())
 
@@ -614,6 +622,39 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         win.makeKeyAndOrderFront(nil)
         textView.scrollToBeginningOfDocument(nil)
         helpWindow = win
+    }
+
+    @objc private func handleOpenFeaturesGuide(_ sender: Any?) {
+        if let existing = featuresGuideWindow {
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let guideRect = NSRect(x: 0, y: 0, width: 820, height: 620)
+        let win = NSWindow(
+            contentRect: guideRect,
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        win.contentMinSize = NSSize(width: 520, height: 380)
+        win.center()
+        win.title = "Tockslip — Features & Usage Guide"
+
+        let scroll = NSScrollView(frame: guideRect)
+        scroll.autoresizingMask = [.width, .height]
+
+        let textView = InertPlainTextView()
+        textView.isEditable = false
+        textView.setAccessibilityLabel("Tockslip Features and Usage Guide")
+        textView.string = HelpCatalog.formattedFeaturesAndUsageGuideText()
+        textView.applyTwoPrimitiveStyling()
+        textView.configureForScrollView(scroll)
+
+        win.contentView = scroll
+        win.makeKeyAndOrderFront(nil)
+        textView.scrollToBeginningOfDocument(nil)
+        featuresGuideWindow = win
     }
 
     @objc private func handleInsertHelpOperator(_ sender: NSMenuItem) {

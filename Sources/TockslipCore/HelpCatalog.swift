@@ -145,8 +145,88 @@ public enum HelpCatalog {
         lines.append("  Cmd + Shift + R  Browse & Restore Local 5-Minute Recovery Snapshots")
         lines.append("  Cmd + O          Select Notes Folder (Documents / iCloud / Google Drive / OneDrive / Dropbox)")
         lines.append("  Cmd + + / - / 0  Zoom In / Zoom Out / Reset SF Mono Font Size")
+        lines.append("  Cmd + Opt + S    Toggle Notes Sidebar (Hide / Show)")
+        lines.append("  Cmd + Opt + 0    Reset Notes Sidebar Width to Default (300 pt)")
         lines.append("  Cmd + Backspace  Move Current Slip Safely to macOS System Trash")
         lines.append("  Esc              Exit Editor Focus / Clear Active Search Box")
         return lines.joined(separator: "\n")
+    }
+
+    public static func formattedFeaturesAndUsageGuideText() -> String {
+        let sections: [String] = [
+            "# Tockslip — Complete Features & Usage Guide",
+            "",
+            "Platform: macOS 14.0+ (Universal arm64 Apple Silicon + x86_64 Intel)",
+            "Architecture: Native Swift 6 / AppKit (NSTextView) + Zero-Dependency Portable Rust Core",
+            "License: Apache License 2.0 (100% Free & Open Source)",
+            "",
+            "## 1. Quick-Start Keyboard Shortcuts & Menu Access",
+            "",
+            "  Cmd + N          Create New Empty Slip (Body Caret at Line 1, Col 0)   [File -> New Unique Slip]",
+            "  Cmd + O          Select Notes Folder (Local or Cloud-Synced Drive)     [File -> Select Notes Folder...]",
+            "  Cmd + R          Rename Current Slip Slug Manually                     [File -> Rename Current Slip Slug...]",
+            "  Cmd + Shift + R  Browse & Restore 5-Minute Recovery Snapshots          [File -> Browse Local Recovery Snapshots...]",
+            "  Cmd + Backspace  Move Current Slip Safely to macOS System Trash        [File -> Move Slip to Trash]",
+            "  Cmd + Shift + F  Focus Master Boolean Search Box (All Slips)           [Edit -> Master Boolean Search All Slips...]",
+            "  Cmd + F          Find Literal Text Inside Current Open Slip            [Edit -> Find in Current Slip...]",
+            "  Cmd + V          Paste as Pure UTF-8 Plain Text (Strips Links)         [Edit -> Paste Plain Text]",
+            "  Cmd + Opt + S    Toggle Notes Sidebar (Hide / Show)                    [View -> Toggle Notes Sidebar]",
+            "  Cmd + Opt + 0    Reset Sidebar Width to Default (300 pt)               [View -> Reset Sidebar Width]",
+            "  Mouse Drag       Resize Sidebar Right Ledge (220 pt to 62% width)      [12 pt Vertical Divider Handle]",
+            "  Cmd + + / - / 0  Zoom In / Zoom Out / Reset SF Mono Font Size          [View -> Zoom In / Out / Actual Size]",
+            "  Cmd + ?          Search Operators & Commands Reference                 [Help -> Search Operators & Commands Reference]",
+            "  Help Menu        Tockslip Features & Usage Guide                       [Help -> Features & Usage Guide]",
+            "  Help Submenu     Insert Typed Search Operator Template                 [Help -> Insert Typed Search Operator]",
+            "  Esc              Exit Editor Focus / Clear Active Search Box           [Keyboard Navigation]",
+            "  Return / Down    Open Top Search Match / Move Into Notes List          [Inside Master Search Box]",
+            "",
+            "## 2. Core Note-Taking & Stateless 7-OS File Management",
+            "",
+            "### Instant Empty Body-Caret Capture (Cmd + N)",
+            "Opens a 100% blank plain-text buffer (0 pre-filled '# ' characters) with the cursor blinking immediately at Line 1, Column 0 (< 8 ms target). Nothing is written to disk until you type or paste your first non-empty character—leaving zero empty ghost files.",
+            "",
+            "### Stateless Timestamped + Ascending Filenames",
+            "Format: YYYY_DD_MMM_HH_mm_ss_A_<N>_<slug>.md (example: 2026_09_Dec_05_51_22_PM_1_koha-z39-50-checklist.md).",
+            "Ascending <N> is computed statelessly as max(existing_N) + 1 from the folder with zero hidden counter files. After a 1.5 s typing pause during initial creation, Tockslip derives a lowercase-hyphenated Unicode NFC slug from Line 1 without stealing cursor focus, then freezes the filename permanently on session close (use Cmd + R to rename manually).",
+            "",
+            "### 7-OS Safe Naming & Bring-Your-Own Cloud Folder (Cmd + O)",
+            "Slugs are bounded to <= 64 UTF-8 bytes (total filename <= 98 bytes) on valid extended grapheme boundaries—preserving English and Mandarin/CJK intact while stripping Bidi spoofing overrides (U+202E), control codes, forbidden symbols, and Windows reserved device names (CON..LPT9). Store pure UTF-8 CommonMark .md files in Documents, iCloud Drive, Google Drive, OneDrive, or Dropbox. Visible subfolders are indexed non-destructively while hidden dot-folders (.*) and symlink/path-traversal escapes are blocked.",
+            "",
+            "## 3. Cybersecurity-Hardened Inert Plain-Text Editor",
+            "",
+            "### Strictly 2 Visual Primitives",
+            "Native SF Mono (1.6x line height with PingFang CJK fallback) renders strictly Plain UTF-8 Text and ATX Markdown Headers (# through ######)—with zero word/character/note counters, zero tag sidebars, and zero floating popups.",
+            "",
+            "### Kernel Air-Gapped & Anti-Phishing Sanctuary",
+            "Both outbound and inbound macOS App Sandbox network entitlements (com.apple.security.network.client and .server) are omitted. Auto-linkification, DataDetectors, smart quotes/dashes, and auto-completion are disabled; Cmd + V forces pure UTF-8 plain text; right-click menus scrub 'Open Link' and 'Open URL' actions.",
+            "",
+            "## 4. Google Core Boolean Master Search & CommonMark Plain Tags",
+            "",
+            "Write tags as single no-space CommonMark tokens prefixed with # (#koha, #book-notes, #book_notes, #library/koha). Spaces inside tags are intentionally unsupported; ATX headers ('# Heading'), numbers ('#1'), code ('C#'), and URL anchors ('page#top') are never misread as tags. Legacy YAML 'tags:' arrays are indexed read-only.",
+            "",
+            "Master Search Box (Cmd + Shift + F) evaluates queries strictly in volatile memory (zero search-history logging on disk):",
+            "  AND / space      koha z3950                   Matches all terms",
+            "  OR / |           koha OR alma                 Matches either term",
+            "  - (exclude)      cataloguing -draft           Excludes matching notes",
+            "  \"exact phrase\"   \"marc 21 record\"             Exact contiguous phrase",
+            "  ( ... )          (koha OR folio) -archive     Boolean grouping",
+            "  prefix*          librar*                      Prefix wildcard",
+            "  has:tag          has:tag after:2026-12-01     All tagged notes",
+            "  -has:tag         is:untagged                  All untagged notes",
+            "  tag:<name>       tag:library/*  or  #koha     Specific tag or prefix",
+            "  -tag:<name>      has:tag -tag:archive         Exclude specific tag",
+            "  intitle:<term>   intitle:\"weekly review\"      Headers / Line 1 / slug",
+            "  filename:<term>  filename:2026_09_Dec         Filename or subfolder path",
+            "  after: / before: after:2026-01-01             Date range (YYYY-MM-DD)",
+            "",
+            "## 5. Resilience, Sync Safety & Accessibility",
+            "",
+            "- Live Folder Watcher: Detects external cloud-sync changes automatically (0.25 s debounce).",
+            "- SHA-256 Collision Guard: Cleanly hot-reloads external changes when unchanged locally, or forks a non-destructive ..._conflict_<HH_mm_ss>.md copy when both local and disk versions changed.",
+            "- 5-Minute Rolling Local Recovery Snapshots (Cmd + Shift + R): Stored strictly in local Application Support (never uploaded); preview and restore non-destructively as a new slip.",
+            "- Safe System Trash Delete (Cmd + Backspace): Moves slips to macOS System Trash via FileManager.trashItem.",
+            "- WCAG 2.2 AA Accessibility: Full keyboard navigation, AppKit VoiceOver labels, Esc focus exit, resizable sidebar, and dynamic SF Mono zoom."
+        ]
+        return sections.joined(separator: "\n")
     }
 }
