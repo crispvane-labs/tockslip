@@ -476,6 +476,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
                 backing: .buffered,
                 defer: false
             )
+            win.isReleasedWhenClosed = false
             win.center()
             win.title = "Tockslip — Local 5-Minute Recovery Snapshots"
 
@@ -513,9 +514,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             preview.setAccessibilityLabel("Snapshot Plain-Text Preview")
             self.snapshotPreviewView = preview
 
-            let rightScroll = NSScrollView()
-            rightScroll.documentView = preview
-            rightScroll.hasVerticalScroller = true
+            let rightScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 499, height: 470))
+            preview.configureForScrollView(rightScroll)
 
             let restoreButton = NSButton(
                 title: "Restore Selected Snapshot as New Slip",
@@ -588,25 +588,31 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             existing.makeKeyAndOrderFront(nil)
             return
         }
+        let helpRect = NSRect(x: 0, y: 0, width: 760, height: 560)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
+            contentRect: helpRect,
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
+        win.isReleasedWhenClosed = false
+        win.contentMinSize = NSSize(width: 480, height: 360)
         win.center()
         win.title = "Tockslip — Search Operators & Commands Reference"
 
+        let scroll = NSScrollView(frame: helpRect)
+        scroll.autoresizingMask = [.width, .height]
+
         let textView = InertPlainTextView()
         textView.isEditable = false
+        textView.setAccessibilityLabel("Search Operators and Commands Reference")
         textView.string = HelpCatalog.formattedReferenceText()
         textView.applyTwoPrimitiveStyling()
+        textView.configureForScrollView(scroll)
 
-        let scroll = NSScrollView()
-        scroll.documentView = textView
-        scroll.hasVerticalScroller = true
         win.contentView = scroll
         win.makeKeyAndOrderFront(nil)
+        textView.scrollToBeginningOfDocument(nil)
         helpWindow = win
     }
 

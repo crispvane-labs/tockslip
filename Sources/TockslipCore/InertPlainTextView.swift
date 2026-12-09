@@ -49,6 +49,11 @@ public final class InertPlainTextView: NSTextView {
         allowsUndo = true
         usesFindBar = true
         isIncrementalSearchingEnabled = true
+        isVerticallyResizable = true
+        isHorizontallyResizable = false
+        autoresizingMask = [.width]
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textContainer?.widthTracksTextView = true
 
         // Gate 5 & 15: Disable all automatic link, data, quote, dash, and smart-insert mutations.
         isAutomaticLinkDetectionEnabled = false
@@ -80,6 +85,36 @@ public final class InertPlainTextView: NSTextView {
         // WCAG 2.2 AA Accessibility metadata
         setAccessibilityLabel("Note Body Editor")
         setAccessibilityRole(.textArea)
+    }
+
+    /// Attaches this text view cleanly to an `NSScrollView` with non-zero initial bounds
+    /// and forced text layout so read-only reference/preview windows never render `0 x 0` blank.
+    public func configureForScrollView(_ scrollView: NSScrollView) {
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .textBackgroundColor
+
+        let contentSize = scrollView.contentSize
+        let width = max(contentSize.width, 320)
+        let height = max(contentSize.height, 240)
+
+        isVerticallyResizable = true
+        isHorizontallyResizable = false
+        autoresizingMask = [.width]
+        minSize = NSSize(width: 0, height: height)
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        frame = NSRect(origin: .zero, size: NSSize(width: width, height: height))
+
+        if let container = textContainer {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            container.widthTracksTextView = true
+            layoutManager?.ensureLayout(for: container)
+        }
+
+        scrollView.documentView = self
+        if let container = textContainer {
+            layoutManager?.ensureLayout(for: container)
+        }
     }
 
     public static func bodyMonospaceFont(size: CGFloat = 15) -> NSFont {
