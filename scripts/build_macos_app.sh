@@ -117,12 +117,12 @@ cp "$STAGE_SRC/macos/PrivacyInfo.xcprivacy" "$APP_OUT_DIR/Contents/Resources/Pri
 cp "$ICON_OUT" "$APP_OUT_DIR/Contents/Resources/AppIcon.icns"
 
 SIGN_IDENTITY="${TOCKSLIP_CODESIGN_IDENTITY:--}"
-CODESIGN_EXTRA_FLAGS=()
-if [[ "$SIGN_IDENTITY" != "-" ]]; then
-    CODESIGN_EXTRA_FLAGS+=(--timestamp)
-fi
 echo "==> Signing bundle with Hardened Runtime (--options runtime) and zero-network App.entitlements..."
-/usr/bin/codesign --force --deep --options runtime "${CODESIGN_EXTRA_FLAGS[@]+"${CODESIGN_EXTRA_FLAGS[@]}"}" --sign "$SIGN_IDENTITY" --entitlements "$STAGE_SRC/macos/App.entitlements" "$APP_OUT_DIR"
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+    /usr/bin/codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" --entitlements "$STAGE_SRC/macos/App.entitlements" "$APP_OUT_DIR"
+else
+    /usr/bin/codesign --force --deep --options runtime --sign - --entitlements "$STAGE_SRC/macos/App.entitlements" "$APP_OUT_DIR"
+fi
 /usr/bin/codesign --verify --deep --strict "$APP_OUT_DIR"
 /usr/bin/lipo -info "$APP_OUT_DIR/Contents/MacOS/Tockslip"
 
