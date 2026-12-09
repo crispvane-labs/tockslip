@@ -45,8 +45,8 @@ jobs:
           test -f sbom.cdx.json
           test -f macos/PrivacyInfo.xcprivacy
 
-      - name: Run Swift 6 XCTest suite
-        run: swift test
+      - name: Run Swift 6 XCTest suite (Release optimization)
+        run: swift test -c release
 
       - name: Build Universal macOS bundle & release archives
         run: |
