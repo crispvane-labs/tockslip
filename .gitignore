@@ -1,0 +1,55 @@
+# OS & Editor Metadata
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Secrets, Credentials & Store Attribution Overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*.p12
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+GoogleService-Info.plist
+client_secret*.json
+store-attribution.local.json
+
+# Rust, Swift & Xcode Build Artifacts, Release Packages & Caches
+target/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+dist/
+build/
+out/
+release/
+*.app/
+*.dmg
+*.pkg
+*.zip
+*.aab
+*.apk
+*.ipa
+*.xcarchive
+*.map
+*.o
+*.a
+*.dylib
+*.so
+coverage/
+
+# Language Dependencies & Virtual Environments
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.gradle/
+Pods/

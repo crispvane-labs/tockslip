@@ -1,0 +1,62 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "tockslip",
+      "version": "0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS powered by Swift 6 AppKit and a zero-dependency portable Rust core."
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "tockslip-core",
+      "version": "0.1.0",
+      "purl": "pkg:cargo/tockslip-core@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Zero-dependency clean-room Rust core engine for 7-OS safe timestamped filenames, Google Core Boolean search AST evaluation, 2-primitive Markdown header lexing, SHA-256 conflict detection, and local snapshots."
+    },
+    {
+      "type": "application",
+      "name": "TockslipMac",
+      "version": "0.1.0",
+      "purl": "pkg:swift/TockslipMac@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Native macOS Swift 6 / AppKit NSTextView shell with SF Mono typography, zero network entitlements, zero clickable links, and offline Help menu search operator catalog."
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:swift/TockslipMac@0.1.0",
+      "dependsOn": [
+        "pkg:cargo/tockslip-core@0.1.0"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/tockslip-core@0.1.0",
+      "dependsOn": []
+    }
+  ]
+}

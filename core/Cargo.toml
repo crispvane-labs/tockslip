@@ -1,0 +1,15 @@
+[package]
+name = "tockslip-core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["Tockslip Contributors <tockslip-contributors@users.noreply.github.com>"]
+description = "Zero-dependency clean-room portable core for Tockslip: 7-OS safe timestamped filenames, stateless ascending sequence counter, Google Core Boolean search AST engine, 2-primitive Markdown header lexer, and SHA-256 conflict detection."
+repository = "https://github.com/crispvane-labs/tockslip"
+
+[lib]
+name = "tockslip_core"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+# Intentionally empty: 100% pure safe Rust std for zero third-party supply-chain risk and offline reproducible builds.
