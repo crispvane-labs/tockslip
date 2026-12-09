@@ -637,6 +637,38 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         refreshNotesList()
     }
 
+    /// Gate 20 & WCAG 2.2 AA Keyboard Ergonomics on Master Search Box:
+    /// - `Esc`: clears active query immediately, or returns focus to editor body when already empty.
+    /// - `Return`: opens the top matching slip and places focus directly in the note body.
+    /// - `Down Arrow`: moves keyboard selection into the filtered chronological notes list.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === masterSearchField else { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if !masterSearchField.stringValue.isEmpty {
+                masterSearchField.stringValue = ""
+                refreshNotesList()
+            } else {
+                mainWindow.makeFirstResponder(editorTextView)
+            }
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            if !visibleNotes.isEmpty {
+                notesTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                mainWindow.makeFirstResponder(editorTextView)
+            }
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            if !visibleNotes.isEmpty {
+                notesTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                mainWindow.makeFirstResponder(notesTableView)
+            }
+            return true
+        }
+        return false
+    }
+
     private func refreshNotesList() {
         let q = masterSearchField?.stringValue ?? ""
         visibleNotes = folderController.listNotes(matchingQuery: q)

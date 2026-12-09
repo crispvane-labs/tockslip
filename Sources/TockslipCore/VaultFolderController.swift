@@ -31,6 +31,7 @@ public enum ExternalChangeOutcome: Equatable, Sendable {
 public final class ActiveNoteSession {
     public let sessionID: UUID
     public let creationDate: Date
+    public var targetSubfolderRelativePath: String?
     public private(set) var fileURL: URL?
     public private(set) var assignedSequence: UInt64?
     public private(set) var isFilenameFrozen: Bool
@@ -40,9 +41,10 @@ public final class ActiveNoteSession {
     public var isDirty: Bool
 
     /// Gate 21: Every new `Cmd + N` note starts with a 100% empty plain-text buffer (`""`).
-    public init(creationDate: Date = Date()) {
+    public init(creationDate: Date = Date(), targetSubfolderRelativePath: String? = nil) {
         self.sessionID = UUID()
         self.creationDate = creationDate
+        self.targetSubfolderRelativePath = targetSubfolderRelativePath
         self.fileURL = nil
         self.assignedSequence = nil
         self.isFilenameFrozen = false
@@ -55,6 +57,7 @@ public final class ActiveNoteSession {
     public init(existingURL: URL, content: String, loadedAt: Date = Date()) {
         self.sessionID = UUID()
         self.creationDate = loadedAt
+        self.targetSubfolderRelativePath = nil
         self.fileURL = existingURL
         self.assignedSequence = TockslipCoreEngine.parseSlipFilename(existingURL.lastPathComponent)?.sequence
         self.isFilenameFrozen = true
@@ -111,7 +114,43 @@ public final class VaultFolderController {
         self.calendar = calendar
     }
 
-    // MARK: - Gate 14: Non-Destructive Recursive `.md` Indexing Skipping Hidden `.*` Folders
+    // MARK: - OWASP Canonical Vault-Boundary Symlink & Path-Traversal Guard
+
+    public static func isStrictlyInsideVaultRoot(itemURL: URL, rootURL: URL) -> Bool {
+        let canonicalRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : (canonicalRoot + "/")
+
+        // Reject symbolic links directly even before resolving target
+        if (try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            return false
+        }
+
+        let canonicalItem = itemURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return canonicalItem.hasPrefix(prefix)
+    }
+
+    public func resolveSafeSubfolderURL(_ relativeSubfolder: String?) throws -> URL {
+        guard let rel = relativeSubfolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+              !rel.isEmpty else {
+            return rootFolderURL
+        }
+        let segments = rel.split(separator: "/").map(String.init)
+        for seg in segments {
+            if seg == "." || seg == ".." || seg.hasPrefix(".") {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
+        let candidate = segments.reduce(rootFolderURL) { $0.appendingPathComponent($1, isDirectory: true) }
+        let canonicalRoot = rootFolderURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : (canonicalRoot + "/")
+        let canonicalCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        guard canonicalCandidate.hasPrefix(prefix) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return candidate
+    }
+
+    // MARK: - Gate 14: Non-Destructive Recursive `.md` Indexing Skipping Hidden `.*` Folders & Symlinks
 
     public func listNotes(matchingQuery query: String = "") -> [VaultNoteEntry] {
         let fm = FileManager.default
@@ -120,6 +159,7 @@ public final class VaultFolderController {
             includingPropertiesForKeys: [
                 .isDirectoryKey,
                 .isRegularFileKey,
+                .isSymbolicLinkKey,
                 .contentModificationDateKey,
                 .creationDateKey,
                 .ubiquitousItemDownloadingStatusKey
@@ -130,7 +170,7 @@ public final class VaultFolderController {
         }
 
         var entries: [VaultNoteEntry] = []
-        let rootPath = rootFolderURL.path
+        let canonicalRootPath = rootFolderURL.resolvingSymlinksInPath().standardizedFileURL.path
 
         while let itemURL = enumerator.nextObject() as? URL {
             let name = itemURL.lastPathComponent
@@ -141,13 +181,23 @@ public final class VaultFolderController {
                 continue
             }
 
+            if (try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                enumerator.skipDescendants()
+                continue
+            }
+
+            guard Self.isStrictlyInsideVaultRoot(itemURL: itemURL, rootURL: rootFolderURL) else {
+                continue
+            }
+
             guard name.lowercased().hasSuffix(".md") else { continue }
             guard let values = try? itemURL.resourceValues(forKeys: [
                 .isRegularFileKey,
+                .isSymbolicLinkKey,
                 .contentModificationDateKey,
                 .creationDateKey,
                 .ubiquitousItemDownloadingStatusKey
-            ]), values.isRegularFile == true else {
+            ]), values.isRegularFile == true, values.isSymbolicLink != true else {
                 continue
             }
 
@@ -157,10 +207,10 @@ public final class VaultFolderController {
                 continue
             }
 
-            let stdPath = itemURL.standardizedFileURL.path
+            let stdPath = itemURL.resolvingSymlinksInPath().standardizedFileURL.path
             let relPath: String
-            if stdPath.hasPrefix(rootPath + "/") {
-                relPath = String(stdPath.dropFirst(rootPath.count + 1))
+            if stdPath.hasPrefix(canonicalRootPath + "/") {
+                relPath = String(stdPath.dropFirst(canonicalRootPath.count + 1))
             } else {
                 relPath = name
             }
@@ -221,6 +271,9 @@ public final class VaultFolderController {
     // MARK: - Coordinated Read & Atomic Temp-Write + Rename
 
     public func readNoteCoordinated(at url: URL) throws -> String {
+        guard Self.isStrictlyInsideVaultRoot(itemURL: url, rootURL: rootFolderURL) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
         var coordError: NSError?
         var blockExecuted = false
         var readResult: Result<String, Error> = .success("")
@@ -247,6 +300,9 @@ public final class VaultFolderController {
         let fm = FileManager.default
         let parentDir = destinationURL.deletingLastPathComponent()
         try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        guard Self.isStrictlyInsideVaultRoot(itemURL: destinationURL, rootURL: rootFolderURL) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
 
         var coordError: NSError?
         var blockExecuted = false
@@ -281,10 +337,11 @@ public final class VaultFolderController {
             return .emptyDraftNotPersisted
         }
 
-        let existingNames = listExistingRootFilenames()
+        let existingNames = listAllVaultMarkdownFilenames()
 
         // First persistence of an ephemeral draft: lazily claim stateless `max(N) + 1`.
         if session.fileURL == nil {
+            let targetDir = try resolveSafeSubfolderURL(session.targetSubfolderRelativePath)
             let line1ForInitial = allowAutoSlugRename ? session.buffer : ""
             let resolved = TockslipCoreEngine.resolveNonCollidingFilename(
                 date: session.creationDate,
@@ -292,11 +349,11 @@ public final class VaultFolderController {
                 rawLine1: line1ForInitial,
                 existingFilenames: existingNames
             )
-            let destURL = rootFolderURL.appendingPathComponent(resolved.filename)
+            let destURL = targetDir.appendingPathComponent(resolved.filename)
             try writeAtomicallyCoordinated(session.buffer, to: destURL)
             let digest = TockslipCoreEngine.sha256Hex(session.buffer)
             session.recordSavedDiskState(url: destURL, sha256: digest, sequence: resolved.sequence)
-            try recordRollingSnapshotIfNeeded(for: session, now: now, force: true)
+            try? recordRollingSnapshotIfNeeded(for: session, now: now, force: true)
             return .saved(destURL)
         }
 
@@ -352,7 +409,7 @@ public final class VaultFolderController {
                 }
                 let digest = TockslipCoreEngine.sha256Hex(session.buffer)
                 session.recordSavedDiskState(url: newURL, sha256: digest, sequence: seq)
-                try recordRollingSnapshotIfNeeded(for: session, now: now, force: false)
+                try? recordRollingSnapshotIfNeeded(for: session, now: now, force: false)
                 return .renamedAndSaved(oldURL: currentURL, newURL: newURL)
             }
         }
@@ -360,7 +417,7 @@ public final class VaultFolderController {
         try writeAtomicallyCoordinated(session.buffer, to: currentURL)
         let digest = TockslipCoreEngine.sha256Hex(session.buffer)
         session.recordSavedDiskState(url: currentURL, sha256: digest, sequence: session.assignedSequence)
-        try recordRollingSnapshotIfNeeded(for: session, now: now, force: false)
+        try? recordRollingSnapshotIfNeeded(for: session, now: now, force: false)
         return .saved(currentURL)
     }
 
@@ -424,6 +481,9 @@ public final class VaultFolderController {
 
     @discardableResult
     public func moveNoteToSystemTrash(at noteURL: URL) throws -> URL? {
+        guard Self.isStrictlyInsideVaultRoot(itemURL: noteURL, rootURL: rootFolderURL) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         var resultingURL: NSURL?
         try FileManager.default.trashItem(at: noteURL, resultingItemURL: &resultingURL)
         return resultingURL as URL?
@@ -450,8 +510,7 @@ public final class VaultFolderController {
         session.markSnapshotRecorded(at: now)
     }
 
-    private func listExistingRootFilenames() -> [String] {
-        let items = (try? FileManager.default.contentsOfDirectory(atPath: rootFolderURL.path)) ?? []
-        return items.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".md") }
+    private func listAllVaultMarkdownFilenames() -> [String] {
+        listNotes().map(\.filename)
     }
 }
