@@ -11,6 +11,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     private static let bookmarkDefaultsKey = "TockslipSelectedFolderBookmarkV1"
 
     private var mainWindow: NSWindow!
+    private var mainSplitView: TockslipResizableSplitView!
     private var helpWindow: NSWindow?
     private var snapshotsWindow: NSWindow?
     private var snapshotsTableView: NSTableView?
@@ -120,34 +121,47 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     // MARK: - Window Construction (Zero Counters, Zero Tags Button, 2-Primitive Editor)
 
     private func buildMainWindow() {
+        let initialRect = NSRect(x: 0, y: 0, width: 1040, height: 680)
         mainWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 680),
+            contentRect: initialRect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        mainWindow.contentMinSize = NSSize(width: 640, height: 420)
         mainWindow.center()
         mainWindow.title = "Tockslip — \(folderController.rootFolderURL.lastPathComponent)"
 
-        let splitView = NSSplitView()
-        splitView.isVertical = true
-        splitView.dividerStyle = .thin
-        splitView.autoresizingMask = [.width, .height]
+        mainSplitView = TockslipResizableSplitView(
+            frame: initialRect,
+            minimumLeadingWidth: 220,
+            minimumTrailingWidth: 340,
+            maximumLeadingFraction: 0.62,
+            defaultLeadingWidth: 300,
+            interactiveGrabThickness: 12
+        )
+        mainSplitView.autoresizingMask = [.width, .height]
 
-        let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 290, height: 680))
+        let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 680))
 
         masterSearchField = NSSearchField()
         masterSearchField.placeholderString = "Search (AND, OR, -, has:tag, -has:tag)"
         masterSearchField.delegate = self
         masterSearchField.translatesAutoresizingMaskIntoConstraints = false
+        masterSearchField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        masterSearchField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         masterSearchField.setAccessibilityLabel("Master Boolean Search Box")
 
         notesTableView = NSTableView()
         notesTableView.headerView = nil
         notesTableView.rowHeight = 28
         notesTableView.style = .sourceList
+        notesTableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SlipColumn"))
         col.title = "Slips"
+        col.minWidth = 120
+        col.width = 276
+        col.resizingMask = .autoresizingMask
         notesTableView.addTableColumn(col)
         notesTableView.dataSource = self
         notesTableView.delegate = self
@@ -161,6 +175,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         sidebarContainer.addSubview(masterSearchField)
         sidebarContainer.addSubview(tableScroll)
 
+        // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
+        // never intercepts hover or click-drag events on the 12 pt split-view divider handle.
         NSLayoutConstraint.activate([
             masterSearchField.topAnchor.constraint(equalTo: sidebarContainer.topAnchor, constant: 12),
             masterSearchField.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
@@ -169,17 +185,21 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
             tableScroll.topAnchor.constraint(equalTo: masterSearchField.bottomAnchor, constant: 10),
             tableScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
-            tableScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            tableScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -6),
             tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
         ])
 
-        let editorContainer = NSView(frame: NSRect(x: 0, y: 0, width: 750, height: 680))
+        let editorContainer = NSView(frame: NSRect(x: 0, y: 0, width: 739, height: 680))
 
         conflictBannerLabel = NSTextField(labelWithString: "")
         conflictBannerLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
         conflictBannerLabel.textColor = .systemOrange
+        conflictBannerLabel.lineBreakMode = .byTruncatingMiddle
         conflictBannerLabel.isHidden = true
         conflictBannerLabel.translatesAutoresizingMaskIntoConstraints = false
+        // Crucial: prevent empty ("") 0-pt intrinsic width label from hugging editorContainer down to 48 pt!
+        conflictBannerLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        conflictBannerLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
         editorTextView = InertPlainTextView()
         editorTextView.delegate = self
@@ -212,11 +232,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             editorScroll.bottomAnchor.constraint(equalTo: editorContainer.bottomAnchor)
         ])
 
-        splitView.addSubview(sidebarContainer)
-        splitView.addSubview(editorContainer)
-        splitView.setPosition(290, ofDividerAt: 0)
-
-        mainWindow.contentView = splitView
+        mainWindow.contentView = mainSplitView
+        mainSplitView.configurePanes(
+            leading: sidebarContainer,
+            trailing: editorContainer,
+            initialLeadingWidth: 300
+        )
         mainWindow.makeKeyAndOrderFront(nil)
     }
 
@@ -282,10 +303,27 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         editMenu.addItem(masterSearch)
         editMenuItem.submenu = editMenu
 
-        // View Menu (WCAG 2.2 AA SF Mono Font Zoom)
+        // View Menu (WCAG 2.2 AA SF Mono Font Zoom + Sidebar Toggle & Reset)
         let viewMenuItem = NSMenuItem()
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "View")
+        let toggleSidebarItem = NSMenuItem(
+            title: "Toggle Notes Sidebar",
+            action: #selector(handleToggleSidebar(_:)),
+            keyEquivalent: "s"
+        )
+        toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(toggleSidebarItem)
+
+        let resetSidebarItem = NSMenuItem(
+            title: "Reset Sidebar Width",
+            action: #selector(handleResetSidebarWidth(_:)),
+            keyEquivalent: "0"
+        )
+        resetSidebarItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(resetSidebarItem)
+        viewMenu.addItem(.separator())
+
         viewMenu.addItem(withTitle: "Zoom In Font", action: #selector(handleZoomInFont(_:)), keyEquivalent: "+")
         let eqZoom = NSMenuItem(title: "Zoom In Font (Alternate)", action: #selector(handleZoomInFont(_:)), keyEquivalent: "=")
         eqZoom.isAlternate = true
@@ -329,6 +367,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     @objc private func handleNewSlipCommand(_ sender: Any?) {
         flushCurrentSession(freezeFilename: true)
         startNewEmptySlipSession()
+    }
+
+    @objc private func handleToggleSidebar(_ sender: Any?) {
+        mainSplitView?.toggleLeadingSidebar()
+    }
+
+    @objc private func handleResetSidebarWidth(_ sender: Any?) {
+        mainSplitView?.resetSidebarWidth()
     }
 
     @objc private func handleZoomInFont(_ sender: Any?) {
@@ -434,15 +480,24 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             win.title = "Tockslip — Local 5-Minute Recovery Snapshots"
 
             let container = NSView(frame: NSRect(x: 0, y: 0, width: 820, height: 520))
-            let split = NSSplitView()
-            split.isVertical = true
-            split.dividerStyle = .thin
+            let split = TockslipResizableSplitView(
+                frame: NSRect(x: 0, y: 0, width: 820, height: 470),
+                minimumLeadingWidth: 220,
+                minimumTrailingWidth: 280,
+                maximumLeadingFraction: 0.65,
+                defaultLeadingWidth: 320,
+                interactiveGrabThickness: 12
+            )
             split.translatesAutoresizingMaskIntoConstraints = false
 
             let snapTable = NSTableView()
             snapTable.headerView = nil
             snapTable.rowHeight = 28
+            snapTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SnapshotColumn"))
+            col.minWidth = 120
+            col.width = 300
+            col.resizingMask = .autoresizingMask
             snapTable.addTableColumn(col)
             snapTable.dataSource = self
             snapTable.delegate = self
@@ -461,10 +516,6 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             let rightScroll = NSScrollView()
             rightScroll.documentView = preview
             rightScroll.hasVerticalScroller = true
-
-            split.addSubview(leftScroll)
-            split.addSubview(rightScroll)
-            split.setPosition(320, ofDividerAt: 0)
 
             let restoreButton = NSButton(
                 title: "Restore Selected Snapshot as New Slip",
@@ -489,6 +540,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             ])
 
             win.contentView = container
+            container.layoutSubtreeIfNeeded()
+            split.configurePanes(leading: leftScroll, trailing: rightScroll, initialLeadingWidth: 320)
             snapshotsWindow = win
         }
 
@@ -716,6 +769,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             tf.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
             tf.lineBreakMode = .byTruncatingTail
             tf.translatesAutoresizingMaskIntoConstraints = false
+            tf.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+            tf.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
             cell.addSubview(tf)
             cell.textField = tf
             NSLayoutConstraint.activate([
