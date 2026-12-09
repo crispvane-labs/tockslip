@@ -22,8 +22,8 @@
    - Zero tag sidebars or tag buttons. Filter keywords, boolean expressions, **tagged notes**, and **untagged notes** from one Master Search Box (`Cmd + F` remains dedicated to literal in-note Find).
    - Every valid typed search command is permanently cataloged offline inside the macOS **`Help`** menu (**zero** user search-history logging on disk).
 5. **Cloud-Sync Resilience & Local Recovery Without Subscription Fees:**
-   - Non-destructive recursive `.md` indexing across visible subfolders (skipping hidden `.*` dot-folders such as `.obsidian/`, `.git/`, and `.trash/`, and never renaming pre-existing legacy `.md` files).
-   - SHA-256 pre-write disk verification (seamless hot-reload when clean; non-destructive `..._conflict_<HH_mm_ss>.md` fork when dirty) + `FileManager.trashItem` safe deletion to macOS System Trash + 5-minute rolling plain-text snapshots in local `Application Support`.
+   - Non-destructive recursive `.md` indexing across visible subfolders (skipping hidden `.*` dot-folders such as `.obsidian/`, `.git/`, and `.trash/`, skipping symlinks without hiding sibling notes, and never renaming pre-existing legacy `.md` files).
+   - Live recursive folder + open-file watcher (capped at `256` visible directories to bound file descriptors), SHA-256 pre-write disk verification (clean sessions adopt external changes without rewriting disk and never resurrect externally deleted files; dirty collisions fork a single `<= 98`-byte `..._conflict_<HH_mm_ss>.md` copy and rebind the session; legacy non-UTF-8 files are never overwritten in place), loud `NOT SAVED` error banner with local emergency recovery backup, `FileManager.trashItem` safe deletion to macOS System Trash, and path-hashed 5-minute rolling plain-text snapshots in local `Application Support`.
 
 ---
 
@@ -54,7 +54,7 @@ Write operators with **no space after `:` or `-`**. Plain-text tags are written 
 - `core/` — Portable zero-dependency Rust crate (`tockslip-core`) + C-ABI FFI header (`include/tockslip_core.h`).
 - `Package.swift` & `Sources/` / `Tests/` — Native Swift 6 / AppKit (`NSTextView` TextKit 2) macOS application, C-ABI FFI bindings, and XCTest integration suite.
 - `macos/` — Hardened zero-network `App.entitlements`, `Info.plist`, and signed-ready `PrivacyInfo.xcprivacy` (`C617.1`).
-- `scripts/build_macos_app.sh` — Reproducible offline build & `.app` bundle assembler.
+- `scripts/build_macos_app.sh` — Reproducible offline Universal `.app` bundle assembler with non-system `LC_RPATH` stripping, Hardened Runtime (`--options runtime`) + zero-network App Sandbox signing, and optional `TOCKSLIP_REQUIRE_RUST_FFI=1` enforcement (enabled in GitHub Actions CI).
 - `sbom.cdx.json` — CycloneDX 1.5 Software Bill of Materials.
 
 ## License & Brand Notice

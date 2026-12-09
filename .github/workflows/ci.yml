@@ -49,6 +49,8 @@ jobs:
         run: swift test -c release
 
       - name: Build Universal macOS bundle & release archives
+        env:
+          TOCKSLIP_REQUIRE_RUST_FFI: "1"
         run: |
           ./scripts/build_macos_app.sh dist/Tockslip.app
           ./scripts/package_dmg.sh 0.1.0

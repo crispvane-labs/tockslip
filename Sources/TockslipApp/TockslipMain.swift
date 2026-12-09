@@ -5,6 +5,24 @@ import AppKit
 import Foundation
 import TockslipCore
 
+private final class SearchGenerationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation: UInt64 = 0
+
+    func next() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        generation &+= 1
+        return generation
+    }
+
+    func isCurrent(_ token: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation == token
+    }
+}
+
 @main
 @MainActor
 final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
@@ -32,6 +50,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     private var saveDebounceWorkItem: DispatchWorkItem?
     private var autoSlugWorkItem: DispatchWorkItem?
     private var isProgrammaticBufferLoad = false
+    private var isProgrammaticTableSelection = false
+    private let searchQueue = DispatchQueue(label: "org.crispvane.tockslip.search", qos: .userInitiated)
+    private let searchCounter = SearchGenerationCounter()
 
     static func main() {
         let app = NSApplication.shared
@@ -47,11 +68,18 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
         buildMainMenu()
         buildMainWindow()
-        refreshNotesList()
+        refreshNotesList(synchronous: true)
 
         // Launch directly into a fresh empty slip with the body caret blinking at Line 1, Col 0.
         startNewEmptySlipSession()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            mainWindow?.makeKeyAndOrderFront(nil)
+        }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -97,6 +125,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     }
 
     private func resolveInitialVaultFolder() -> URL {
+        if let envVaultPath = ProcessInfo.processInfo.environment["TOCKSLIP_VAULT_PATH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envVaultPath.isEmpty {
+            let overrideURL = URL(fileURLWithPath: envVaultPath, isDirectory: true).standardizedFileURL
+            try? FileManager.default.createDirectory(at: overrideURL, withIntermediateDirectories: true)
+            return overrideURL
+        }
+
         if let data = UserDefaults.standard.data(forKey: Self.bookmarkDefaultsKey) {
             var isStale = false
             if let restored = try? URL(
@@ -107,6 +143,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             ) {
                 if restored.startAccessingSecurityScopedResource() {
                     activeSecurityScopedURL = restored
+                    if isStale,
+                       let refreshed = try? restored.bookmarkData(
+                           options: [.withSecurityScope],
+                           includingResourceValuesForKeys: nil,
+                           relativeTo: nil
+                       ) {
+                        UserDefaults.standard.set(refreshed, forKey: Self.bookmarkDefaultsKey)
+                    }
                     return restored
                 }
             }
@@ -129,6 +173,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             backing: .buffered,
             defer: false
         )
+        mainWindow.isReleasedWhenClosed = false
         mainWindow.contentMinSize = NSSize(width: 640, height: 420)
         mainWindow.center()
         mainWindow.title = "Tockslip — \(folderController.rootFolderURL.lastPathComponent)"
@@ -273,6 +318,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         fileMenu.addItem(snapshotsItem)
 
         fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenu.addItem(.separator())
         let trashItem = NSMenuItem(
             title: "Move Slip to Trash",
             action: #selector(handleMoveToTrashCommand(_:)),
@@ -372,7 +419,20 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
     // MARK: - Actions & Session Lifecycle
 
+    private func showBanner(_ message: String, isError: Bool = false) {
+        conflictBannerLabel.stringValue = message
+        conflictBannerLabel.textColor = isError ? .systemRed : .systemOrange
+        conflictBannerLabel.isHidden = false
+    }
+
+    private func hideBanner() {
+        conflictBannerLabel.isHidden = true
+    }
+
     @objc private func handleNewSlipCommand(_ sender: Any?) {
+        if !mainWindow.isVisible {
+            mainWindow.makeKeyAndOrderFront(nil)
+        }
         flushCurrentSession(freezeFilename: true)
         startNewEmptySlipSession()
     }
@@ -398,13 +458,16 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     }
 
     private func startNewEmptySlipSession() {
-        conflictBannerLabel.isHidden = true
+        hideBanner()
         currentSession = ActiveNoteSession(creationDate: Date())
+        directoryWatcher?.setActiveFileURL(nil)
         isProgrammaticBufferLoad = true
         editorTextView.string = ""
         editorTextView.applyTwoPrimitiveStyling()
         isProgrammaticBufferLoad = false
+        isProgrammaticTableSelection = true
         notesTableView.deselectAll(nil)
+        isProgrammaticTableSelection = false
         editorTextView.focusBodyCaretAtStart(in: mainWindow)
     }
 
@@ -437,7 +500,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
             configureVaultFolder(pickedURL)
             mainWindow.title = "Tockslip — \(pickedURL.lastPathComponent)"
-            refreshNotesList()
+            refreshNotesList(synchronous: true)
             startNewEmptySlipSession()
         }
     }
@@ -455,8 +518,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         alert.accessoryView = input
 
         if alert.runModal() == .alertFirstButtonReturn {
-            _ = try? folderController.manualRenameSession(currentSession, newTitleText: input.stringValue)
-            refreshNotesList()
+            do {
+                if let renamedURL = try folderController.manualRenameSession(currentSession, newTitleText: input.stringValue) {
+                    directoryWatcher?.setActiveFileURL(renamedURL)
+                    hideBanner()
+                }
+            } catch {
+                showBanner("NOT RENAMED — Target filename already exists or notes folder is unavailable.", isError: true)
+            }
+            refreshNotesList(synchronous: true)
             editorTextView.window?.makeFirstResponder(editorTextView)
         }
     }
@@ -466,9 +536,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             startNewEmptySlipSession()
             return
         }
-        _ = try? folderController.moveNoteToSystemTrash(at: url)
-        refreshNotesList()
-        startNewEmptySlipSession()
+        do {
+            _ = try folderController.moveNoteToSystemTrash(at: url)
+            refreshNotesList(synchronous: true)
+            startNewEmptySlipSession()
+        } catch {
+            showBanner("NOT TRASHED — Unable to move current slip to System Trash.", isError: true)
+        }
     }
 
     // MARK: - Local Rolling Snapshot Recovery Browser (`Cmd + Shift + R`)
@@ -567,18 +641,26 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         guard let row = snapshotsTableView?.selectedRow,
               availableSnapshots.indices.contains(row) else { return }
         let record = availableSnapshots[row]
-        guard let restoredURL = try? snapshotStore.restoreSnapshotAsNewSlip(record, into: folderController) else {
-            return
-        }
-        snapshotsWindow?.close()
-        refreshNotesList()
-        if let content = try? folderController.readNoteCoordinated(at: restoredURL) {
-            currentSession = ActiveNoteSession(existingURL: restoredURL, content: content)
+        do {
+            let restoredURL = try snapshotStore.restoreSnapshotAsNewSlip(record, into: folderController)
+            snapshotsWindow?.close()
+            let readRes = try folderController.readNoteResultCoordinated(at: restoredURL)
+            currentSession = ActiveNoteSession(
+                existingURL: restoredURL,
+                content: readRes.text,
+                isNonUTF8Legacy: !readRes.isValidUTF8,
+                rawDiskSHA256: readRes.rawSHA256
+            )
+            directoryWatcher?.setActiveFileURL(restoredURL)
+            hideBanner()
+            refreshNotesList(synchronous: true)
             isProgrammaticBufferLoad = true
-            editorTextView.string = content
+            editorTextView.string = readRes.text
             editorTextView.applyTwoPrimitiveStyling()
             isProgrammaticBufferLoad = false
             editorTextView.focusBodyCaretAtStart(in: mainWindow)
+        } catch {
+            showBanner("NOT RESTORED — Unable to restore snapshot into the notes folder.", isError: true)
         }
     }
 
@@ -701,31 +783,65 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     }
 
     private func persistActiveBuffer(allowAutoSlug: Bool) {
-        guard let outcome = try? folderController.saveSession(
-            currentSession,
-            allowAutoSlugRename: allowAutoSlug
-        ) else { return }
-
-        switch outcome {
-        case .emptyDraftNotPersisted:
-            break
-        case .saved, .renamedAndSaved:
-            conflictBannerLabel.isHidden = true
-            refreshNotesListPreservingEditorCaret()
-        case .conflictForked(let conflictURL):
-            conflictBannerLabel.stringValue = "External sync update detected — your edits were safely preserved in \(conflictURL.lastPathComponent)"
-            conflictBannerLabel.isHidden = false
-            refreshNotesListPreservingEditorCaret()
+        do {
+            let outcome = try folderController.saveSession(
+                currentSession,
+                allowAutoSlugRename: allowAutoSlug
+            )
+            switch outcome {
+            case .emptyDraftNotPersisted, .unchangedClean:
+                break
+            case .adoptedExternalChange(let updatedText):
+                let savedRange = editorTextView.selectedRange()
+                isProgrammaticBufferLoad = true
+                editorTextView.string = updatedText
+                editorTextView.applyTwoPrimitiveStyling()
+                let clampedLoc = min(savedRange.location, (updatedText as NSString).length)
+                editorTextView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+                isProgrammaticBufferLoad = false
+                refreshNotesListPreservingEditorCaret()
+            case .skippedExternalDeletion:
+                showBanner("Current slip was removed externally from the notes folder.", isError: false)
+                refreshNotesListPreservingEditorCaret()
+            case .saved(let savedURL):
+                directoryWatcher?.setActiveFileURL(savedURL)
+                hideBanner()
+                refreshNotesListPreservingEditorCaret()
+            case .renamedAndSaved(_, let newURL):
+                directoryWatcher?.setActiveFileURL(newURL)
+                hideBanner()
+                refreshNotesListPreservingEditorCaret()
+            case .conflictForked(let conflictURL):
+                directoryWatcher?.setActiveFileURL(conflictURL)
+                showBanner("External sync update detected — your edits were safely preserved in \(conflictURL.lastPathComponent)", isError: false)
+                refreshNotesListPreservingEditorCaret()
+            }
+        } catch {
+            _ = folderController.writeEmergencySnapshot(for: currentSession)
+            showBanner("NOT SAVED — Unable to write to notes folder (emergency recovery backup kept locally).", isError: true)
         }
     }
 
     private func flushCurrentSession(freezeFilename: Bool) {
         saveDebounceWorkItem?.cancel()
         autoSlugWorkItem?.cancel()
-        _ = try? folderController.saveSession(
-            currentSession,
-            allowAutoSlugRename: !currentSession.isFilenameFrozen
-        )
+        do {
+            let outcome = try folderController.saveSession(
+                currentSession,
+                allowAutoSlugRename: !currentSession.isFilenameFrozen
+            )
+            if case .saved(let url) = outcome {
+                directoryWatcher?.setActiveFileURL(url)
+            } else if case .renamedAndSaved(_, let url) = outcome {
+                directoryWatcher?.setActiveFileURL(url)
+            } else if case .conflictForked(let url) = outcome {
+                directoryWatcher?.setActiveFileURL(url)
+                showBanner("External sync update detected — your edits were safely preserved in \(url.lastPathComponent)", isError: false)
+            }
+        } catch {
+            _ = folderController.writeEmergencySnapshot(for: currentSession)
+            showBanner("NOT SAVED — Unable to write to notes folder (emergency recovery backup kept locally).", isError: true)
+        }
         if freezeFilename {
             currentSession.freezeFilenameForFutureSessions()
         }
@@ -734,7 +850,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     // MARK: - Master Search Box & Table Views
 
     func controlTextDidChange(_ obj: Notification) {
-        refreshNotesList()
+        refreshNotesList(synchronous: false)
     }
 
     /// Gate 20 & WCAG 2.2 AA Keyboard Ergonomics on Master Search Box:
@@ -746,13 +862,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             if !masterSearchField.stringValue.isEmpty {
                 masterSearchField.stringValue = ""
-                refreshNotesList()
+                refreshNotesList(synchronous: true)
             } else {
                 mainWindow.makeFirstResponder(editorTextView)
             }
             return true
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            refreshNotesList(synchronous: true)
             if !visibleNotes.isEmpty {
                 notesTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
                 mainWindow.makeFirstResponder(editorTextView)
@@ -760,6 +877,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             return true
         }
         if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            refreshNotesList(synchronous: true)
             if !visibleNotes.isEmpty {
                 notesTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
                 mainWindow.makeFirstResponder(notesTableView)
@@ -769,20 +887,59 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         return false
     }
 
-    private func refreshNotesList() {
+    private func syncSidebarSelectionToCurrentSession() {
+        guard let table = notesTableView else { return }
+        isProgrammaticTableSelection = true
+        defer { isProgrammaticTableSelection = false }
+        if let activeURL = currentSession.fileURL?.standardizedFileURL,
+           let idx = visibleNotes.firstIndex(where: { $0.url.standardizedFileURL == activeURL }) {
+            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
+    }
+
+    private func refreshNotesList(synchronous: Bool = false, preserveEditorCaret: Bool = false) {
         let q = masterSearchField?.stringValue ?? ""
-        visibleNotes = folderController.listNotes(matchingQuery: q)
-        notesTableView?.reloadData()
+        let counter = searchCounter
+        let generation = counter.next()
+
+        if synchronous {
+            let wasEditorFocused = preserveEditorCaret && (mainWindow?.firstResponder === editorTextView)
+            let savedSelection = editorTextView?.selectedRange() ?? NSRange(location: 0, length: 0)
+            visibleNotes = folderController.listNotes(matchingQuery: q)
+            notesTableView?.reloadData()
+            syncSidebarSelectionToCurrentSession()
+            if wasEditorFocused {
+                mainWindow.makeFirstResponder(editorTextView)
+                editorTextView.setSelectedRange(savedSelection)
+            }
+            return
+        }
+
+        let controller = folderController!
+        searchQueue.async { [weak self] in
+            let results = controller.listNotes(matchingQuery: q) {
+                !counter.isCurrent(generation)
+            }
+            guard counter.isCurrent(generation) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, counter.isCurrent(generation) else { return }
+                let wasEditorFocused = preserveEditorCaret && (self.mainWindow?.firstResponder === self.editorTextView)
+                let savedSelection = self.editorTextView?.selectedRange() ?? NSRange(location: 0, length: 0)
+                self.visibleNotes = results
+                self.notesTableView?.reloadData()
+                self.syncSidebarSelectionToCurrentSession()
+                if wasEditorFocused {
+                    self.mainWindow.makeFirstResponder(self.editorTextView)
+                    self.editorTextView.setSelectedRange(savedSelection)
+                }
+            }
+        }
     }
 
     private func refreshNotesListPreservingEditorCaret() {
-        let wasEditorFocused = (mainWindow.firstResponder === editorTextView)
-        let savedSelection = editorTextView.selectedRange()
-        refreshNotesList()
-        if wasEditorFocused {
-            mainWindow.makeFirstResponder(editorTextView)
-            editorTextView.setSelectedRange(savedSelection)
-        }
+        refreshNotesList(synchronous: false, preserveEditorCaret: true)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -835,6 +992,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             updateSnapshotPreview()
             return
         }
+        if isProgrammaticTableSelection {
+            return
+        }
         let row = notesTableView.selectedRow
         guard visibleNotes.indices.contains(row) else { return }
         let selected = visibleNotes[row]
@@ -843,13 +1003,27 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         }
 
         flushCurrentSession(freezeFilename: true)
-        guard let content = try? folderController.readNoteCoordinated(at: selected.url) else { return }
-        currentSession = ActiveNoteSession(existingURL: selected.url, content: content)
-        conflictBannerLabel.isHidden = true
+        do {
+            let readRes = try folderController.readNoteResultCoordinated(at: selected.url)
+            currentSession = ActiveNoteSession(
+                existingURL: selected.url,
+                content: readRes.text,
+                isNonUTF8Legacy: !readRes.isValidUTF8,
+                rawDiskSHA256: readRes.rawSHA256
+            )
+            directoryWatcher?.setActiveFileURL(selected.url)
+            if !readRes.isValidUTF8 {
+                showBanner("Legacy non-UTF-8 encoding detected — original file stays untouched; edits save as a UTF-8 copy.", isError: false)
+            } else {
+                hideBanner()
+            }
 
-        isProgrammaticBufferLoad = true
-        editorTextView.string = content
-        editorTextView.applyTwoPrimitiveStyling()
-        isProgrammaticBufferLoad = false
+            isProgrammaticBufferLoad = true
+            editorTextView.string = readRes.text
+            editorTextView.applyTwoPrimitiveStyling()
+            isProgrammaticBufferLoad = false
+        } catch {
+            showBanner("Unable to read selected slip from the notes folder.", isError: true)
+        }
     }
 }

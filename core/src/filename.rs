@@ -431,7 +431,8 @@ where
 }
 
 /// Formats a sibling conflict filename when an external cloud-sync update occurs
-/// while the local editor buffer has unsaved edits (`..._conflict_HH_mm_ss.md`).
+/// while the local editor buffer has unsaved edits (`..._conflict_HH_mm_ss.md`),
+/// strictly bounded to `MAX_FILENAME_UTF8_BYTES` (98 UTF-8 bytes).
 pub fn format_conflict_filename(original_filename: &str, hour24: u32, minute: u32, second: u32) -> String {
     let basename = original_filename
         .rsplit(['/', '\\'])
@@ -442,7 +443,11 @@ pub fn format_conflict_filename(original_filename: &str, hour24: u32, minute: u3
         .or_else(|| basename.strip_suffix(".MD"))
         .unwrap_or(basename);
     let suffix = format!("_conflict_{:02}_{:02}_{:02}.md", hour24 % 24, minute % 60, second % 60);
-    let max_stem = 104usize.saturating_sub(suffix.len());
+    let max_stem = MAX_FILENAME_UTF8_BYTES.saturating_sub(suffix.len());
     let bounded_stem = truncate_utf8_on_char_boundary(stem, max_stem).trim_end_matches('-');
-    format!("{}{}", bounded_stem, suffix)
+    if bounded_stem.is_empty() {
+        format!("slip{}", suffix)
+    } else {
+        format!("{}{}", bounded_stem, suffix)
+    }
 }

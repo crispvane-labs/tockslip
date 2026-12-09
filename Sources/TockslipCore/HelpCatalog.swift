@@ -147,6 +147,7 @@ public enum HelpCatalog {
         lines.append("  Cmd + + / - / 0  Zoom In / Zoom Out / Reset SF Mono Font Size")
         lines.append("  Cmd + Opt + S    Toggle Notes Sidebar (Hide / Show)")
         lines.append("  Cmd + Opt + 0    Reset Notes Sidebar Width to Default (300 pt)")
+        lines.append("  Cmd + W          Close Main Window (Reopen via Dock Icon or Cmd + N)")
         lines.append("  Cmd + Backspace  Move Current Slip Safely to macOS System Trash")
         lines.append("  Esc              Exit Editor Focus / Clear Active Search Box")
         return lines.joined(separator: "\n")
@@ -166,6 +167,7 @@ public enum HelpCatalog {
             "  Cmd + O          Select Notes Folder (Local or Cloud-Synced Drive)     [File -> Select Notes Folder...]",
             "  Cmd + R          Rename Current Slip Slug Manually                     [File -> Rename Current Slip Slug...]",
             "  Cmd + Shift + R  Browse & Restore 5-Minute Recovery Snapshots          [File -> Browse Local Recovery Snapshots...]",
+            "  Cmd + W          Close Main Window (Reopen via Dock or Cmd + N)        [File -> Close Window]",
             "  Cmd + Backspace  Move Current Slip Safely to macOS System Trash        [File -> Move Slip to Trash]",
             "  Cmd + Shift + F  Focus Master Boolean Search Box (All Slips)           [Edit -> Master Boolean Search All Slips...]",
             "  Cmd + F          Find Literal Text Inside Current Open Slip            [Edit -> Find in Current Slip...]",
@@ -221,9 +223,11 @@ public enum HelpCatalog {
             "",
             "## 5. Resilience, Sync Safety & Accessibility",
             "",
-            "- Live Folder Watcher: Detects external cloud-sync changes automatically (0.25 s debounce).",
-            "- SHA-256 Collision Guard: Cleanly hot-reloads external changes when unchanged locally, or forks a non-destructive ..._conflict_<HH_mm_ss>.md copy when both local and disk versions changed.",
-            "- 5-Minute Rolling Local Recovery Snapshots (Cmd + Shift + R): Stored strictly in local Application Support (never uploaded); preview and restore non-destructively as a new slip.",
+            "- Live Recursive Folder & Open-File Watcher: Observes the vault root, visible subfolders (capped at 256 folders to bound file descriptors), and the currently open slip for in-place external edits (0.25 s debounce).",
+            "- SHA-256 Collision Guard & Single Conflict Fork: Cleanly adopts external changes without rewriting disk when unchanged locally, never resurrects externally deleted files, and forks a single <= 98-byte ..._conflict_<HH_mm_ss>.md copy (rebound as active session) when both local and disk versions changed. Legacy non-UTF-8 files are never overwritten in place.",
+            "- Loud Save-Failure Banner & Emergency Recovery: If a cloud folder becomes unavailable or read-only, Tockslip displays a red NOT SAVED banner and writes an emergency local recovery copy under Application Support.",
+            "- Bounded Boolean Search Parser: Master Search runs asynchronously off the main thread and fail-closes queries exceeding 2,048 UTF-8 bytes or 32 parenthesis nesting levels.",
+            "- 5-Minute Rolling Local Recovery Snapshots (Cmd + Shift + R): Stored strictly in local Application Support (never uploaded) in path-hashed buckets; preview and restore non-destructively as a new slip.",
             "- Safe System Trash Delete (Cmd + Backspace): Moves slips to macOS System Trash via FileManager.trashItem.",
             "- WCAG 2.2 AA Accessibility: Full keyboard navigation, AppKit VoiceOver labels, Esc focus exit, resizable sidebar, and dynamic SF Mono zoom."
         ]

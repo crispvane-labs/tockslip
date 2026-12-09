@@ -25,13 +25,21 @@ Using the GitHub CLI (`gh >= 2.50`):
 gh attestation verify Tockslip-0.1.0-macOS.zip --repo crispvane-labs/tockslip
 ```
 
-### 1.3 Verify Kernel Air-Gapped Zero-Network App Sandbox Entitlements
-After extracting `Tockslip.app`, confirm that `com.apple.security.app-sandbox` is enabled and that **neither** `com.apple.security.network.client` **nor** `com.apple.security.network.server` is present:
+### 1.3 Verify Kernel Air-Gapped Zero-Network App Sandbox, Hardened Runtime & Clean `LC_RPATH`
+After extracting `Tockslip.app`, confirm that `com.apple.security.app-sandbox` and Hardened Runtime (`runtime`) are enabled, that **neither** `com.apple.security.network.client` **nor** `com.apple.security.network.server` is present, and that no host Xcode `LC_RPATH` entries remain:
 
 ```sh
 /usr/bin/codesign --verify --deep --strict Tockslip.app
+/usr/bin/codesign -dvv Tockslip.app 2>&1 | grep runtime
 /usr/bin/codesign -d --entitlements :- Tockslip.app
 /usr/bin/lipo -info Tockslip.app/Contents/MacOS/Tockslip
+/usr/bin/otool -l Tockslip.app/Contents/MacOS/Tockslip | awk '/cmd LC_RPATH/{f=1} f && /path /{print $2; f=0}'
+```
+
+To verify whether a build linked the Rust `tockslip-core` C-ABI static library (`TOCKSLIP_REQUIRE_RUST_FFI=1`, enforced automatically in GitHub Actions `macos-15` CI):
+
+```sh
+/usr/bin/nm -gU Tockslip.app/Contents/MacOS/Tockslip | grep tockslip_format_filename
 ```
 
 Expected entitlement keys (`3` total, `0` network keys):
@@ -57,14 +65,11 @@ Expected entitlement keys (`3` total, `0` network keys):
 | **WCAG 2.2 AA / European Accessibility Act (EAA)** | Full keyboard-only operation (`Cmd + N`, `Cmd + O`, `Cmd + Shift + F`, `Cmd + F`, `Cmd + R`, `Cmd + Shift + R`, `Cmd + =` / `Cmd + -` / `Cmd + 0`, `Esc` focus-trap exit) and AppKit VoiceOver accessibility labels |
 
 ### Optional Off-Repo Developer ID Notarization / Mac App Store Signing
-The Git repository intentionally tracks **zero** signing certificates, Apple Team IDs, `.p12` files, or `.p8` App Store Connect keys. When distributing a notarized Developer ID build outside Git, sign using isolated local Keychain credentials:
+The Git repository intentionally tracks **zero** signing certificates, Apple Team IDs, `.p12` files, or `.p8` App Store Connect keys. Default local/FOSS builds are signed ad-hoc (`--sign -`) with Hardened Runtime (`--options runtime`); macOS Gatekeeper may quarantine unsigned/ad-hoc downloads from the internet unless signed with an Apple Developer ID certificate and notarized via `xcrun notarytool`. When distributing a notarized Developer ID build outside Git, pass `TOCKSLIP_CODESIGN_IDENTITY`:
 
 ```sh
-./scripts/build_macos_app.sh dist/Tockslip.app
-/usr/bin/codesign --force --options runtime --timestamp \
-  --entitlements macos/App.entitlements \
-  --sign "Developer ID Application: <Isolated Off-Repo Identity>" \
-  dist/Tockslip.app
+TOCKSLIP_CODESIGN_IDENTITY="Developer ID Application: <Isolated Off-Repo Identity>" \
+  ./scripts/build_macos_app.sh dist/Tockslip.app
 ./scripts/package_dmg.sh 0.1.0
 ./scripts/smoke_test_bundle.sh dist/Tockslip.app
 ```

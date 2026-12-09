@@ -100,7 +100,7 @@ public final class SnapshotRecoveryStore {
         switch outcome {
         case .saved(let url), .renamedAndSaved(_, let url), .conflictForked(let url):
             return url
-        case .emptyDraftNotPersisted:
+        case .emptyDraftNotPersisted, .unchangedClean, .adoptedExternalChange, .skippedExternalDeletion:
             let fallbackSession = ActiveNoteSession(creationDate: restoredAt)
             fallbackSession.buffer = "\n"
             fallbackSession.isDirty = true
@@ -124,8 +124,9 @@ public final class SnapshotRecoveryStore {
 
     private static func parseSnapshotTimestamp(from filename: String) -> Date? {
         guard filename.hasPrefix("snapshot_"), filename.hasSuffix(".md") else { return nil }
-        let digits = filename.dropFirst("snapshot_".count).dropLast(".md".count)
-        guard let millis = Int64(digits) else { return nil }
+        let stem = filename.dropFirst("snapshot_".count).dropLast(".md".count)
+        let millisToken = stem.split(separator: "_").first.map(String.init) ?? String(stem)
+        guard let millis = Int64(millisToken) else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
     }
 }

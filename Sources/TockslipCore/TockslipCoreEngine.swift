@@ -62,6 +62,8 @@ public struct ATXHeaderSpan: Equatable, Sendable {
 public enum TockslipCoreEngine {
     public static let maxSlugUTF8Bytes = 64
     public static let maxFilenameUTF8Bytes = 98
+    public static let maxQueryUTF8Bytes = 2_048
+    public static let maxQueryNestingDepth = 32
 
     private static let monthAbbreviations = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -385,7 +387,8 @@ public enum TockslipCoreEngine {
     public static func formatConflictFilename(
         originalFilename: String,
         date: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        disambiguator: Int? = nil
     ) -> String {
         let basename = (originalFilename as NSString).lastPathComponent
         let stem: String
@@ -395,16 +398,22 @@ public enum TockslipCoreEngine {
             stem = basename
         }
         let comps = calendar.dateComponents([.hour, .minute, .second], from: date)
+        let disambigPart = (disambiguator ?? 1) > 1 ? "_\(disambiguator!)" : ""
         let suffix = String(
-            format: "_conflict_%02d_%02d_%02d.md",
+            format: "_conflict_%02d_%02d_%02d%@.md",
             comps.hour ?? 0,
             comps.minute ?? 0,
-            comps.second ?? 0
+            comps.second ?? 0,
+            disambigPart
         )
-        let maxStem = max(1, 104 - suffix.utf8.count)
+        let maxStem = max(0, maxFilenameUTF8Bytes - suffix.utf8.count)
         var bounded = truncateUTF8OnGraphemeBoundary(stem, maxBytes: maxStem)
         while bounded.last == "-" {
             bounded.removeLast()
+        }
+        if bounded.isEmpty {
+            let fallback = truncateUTF8OnGraphemeBoundary("slip", maxBytes: maxStem)
+            return fallback + suffix
         }
         return bounded + suffix
     }
@@ -557,6 +566,9 @@ public enum TockslipCoreEngine {
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return true
         }
+        if query.utf8.count > maxQueryUTF8Bytes {
+            return false
+        }
         #if TOCKSLIP_RUST_FFI
         return query.withCString { qPtr in
             relativeFilename.withCString { fPtr in
@@ -581,6 +593,7 @@ public enum TockslipCoreEngine {
 private enum BooleanQueryEvaluator {
     indirect enum Expr {
         case matchAll
+        case matchNone
         case or([Expr])
         case and([Expr])
         case not(Expr)
@@ -619,9 +632,17 @@ private enum BooleanQueryEvaluator {
         fallbackDateYMD: Int,
         body: String
     ) -> Bool {
+        guard query.utf8.count <= TockslipCoreEngine.maxQueryUTF8Bytes else {
+            return false
+        }
         let tokens = tokenize(query)
         var pos = 0
-        let expr = parseQuery(tokens: tokens, pos: &pos)
+        var depth = 0
+        var overflowed = false
+        let expr = parseQuery(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)
+        if overflowed {
+            return false
+        }
 
         let parsed = TockslipCoreEngine.parseSlipFilename(relativeFilename)
         let dateYMD = (parsed?.dateYMDInt ?? 0) > 0 ? (parsed?.dateYMDInt ?? 0) : fallbackDateYMD
@@ -722,26 +743,30 @@ private enum BooleanQueryEvaluator {
         return tokens
     }
 
-    private static func parseQuery(tokens: [Token], pos: inout Int) -> Expr {
+    private static func parseQuery(tokens: [Token], pos: inout Int, depth: inout Int, overflowed: inout Bool) -> Expr {
         guard !tokens.isEmpty else { return .matchAll }
-        return parseOr(tokens: tokens, pos: &pos)
+        let expr = parseOr(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)
+        return overflowed ? .matchNone : expr
     }
 
-    private static func parseOr(tokens: [Token], pos: inout Int) -> Expr {
-        var items = [parseAnd(tokens: tokens, pos: &pos)]
-        while pos < tokens.count && tokens[pos] == .orOp {
+    private static func parseOr(tokens: [Token], pos: inout Int, depth: inout Int, overflowed: inout Bool) -> Expr {
+        guard !overflowed else { return .matchNone }
+        var items = [parseAnd(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)]
+        while !overflowed && pos < tokens.count && tokens[pos] == .orOp {
             pos += 1
             if pos >= tokens.count || tokens[pos] == .rParen {
                 break
             }
-            items.append(parseAnd(tokens: tokens, pos: &pos))
+            items.append(parseAnd(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed))
         }
+        if overflowed { return .matchNone }
         return items.count == 1 ? items[0] : .or(items)
     }
 
-    private static func parseAnd(tokens: [Token], pos: inout Int) -> Expr {
+    private static func parseAnd(tokens: [Token], pos: inout Int, depth: inout Int, overflowed: inout Bool) -> Expr {
+        guard !overflowed else { return .matchNone }
         var items: [Expr] = []
-        while pos < tokens.count {
+        while !overflowed && pos < tokens.count {
             let tok = tokens[pos]
             if tok == .rParen || tok == .orOp {
                 break
@@ -750,38 +775,61 @@ private enum BooleanQueryEvaluator {
                 pos += 1
                 continue
             }
-            items.append(parseUnary(tokens: tokens, pos: &pos))
+            items.append(parseUnary(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed))
         }
+        if overflowed { return .matchNone }
         if items.isEmpty { return .matchAll }
         return items.count == 1 ? items[0] : .and(items)
     }
 
-    private static func parseUnary(tokens: [Token], pos: inout Int) -> Expr {
+    private static func parseUnary(tokens: [Token], pos: inout Int, depth: inout Int, overflowed: inout Bool) -> Expr {
+        guard !overflowed else { return .matchNone }
         if pos < tokens.count && tokens[pos] == .minus {
+            if depth >= TockslipCoreEngine.maxQueryNestingDepth {
+                overflowed = true
+                return .matchNone
+            }
+            depth += 1
             pos += 1
-            return .not(parseUnary(tokens: tokens, pos: &pos))
+            let inner = parseUnary(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)
+            depth -= 1
+            return overflowed ? .matchNone : .not(inner)
         }
-        return parsePrimary(tokens: tokens, pos: &pos)
+        return parsePrimary(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)
     }
 
-    private static func parsePrimary(tokens: [Token], pos: inout Int) -> Expr {
+    private static func parsePrimary(tokens: [Token], pos: inout Int, depth: inout Int, overflowed: inout Bool) -> Expr {
+        guard !overflowed else { return .matchNone }
         guard pos < tokens.count else { return .matchAll }
         let tok = tokens[pos]
         pos += 1
 
         switch tok {
         case .lParen:
-            let inner = parseOr(tokens: tokens, pos: &pos)
+            if depth >= TockslipCoreEngine.maxQueryNestingDepth {
+                overflowed = true
+                return .matchNone
+            }
+            depth += 1
+            let inner = parseOr(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)
+            depth -= 1
             if pos < tokens.count && tokens[pos] == .rParen {
                 pos += 1
             }
-            return inner
+            return overflowed ? .matchNone : inner
         case .quoted(let phrase):
             return .phrase(phrase.lowercased().precomposedStringWithCanonicalMapping)
         case .word(let word):
             return parseWordOperator(word)
         case .minus:
-            return .not(parsePrimary(tokens: tokens, pos: &pos))
+            if depth >= TockslipCoreEngine.maxQueryNestingDepth {
+                overflowed = true
+                return .matchNone
+            }
+            depth += 1
+            let inner = parsePrimary(tokens: tokens, pos: &pos, depth: &depth, overflowed: &overflowed)
+            depth -= 1
+            return overflowed ? .matchNone : .not(inner)
         case .andOp, .orOp, .rParen:
             return .matchAll
         }
@@ -866,6 +914,8 @@ private enum BooleanQueryEvaluator {
         switch expr {
         case .matchAll:
             return true
+        case .matchNone:
+            return false
         case .or(let list):
             return list.contains { evaluate($0, against: doc) }
         case .and(let list):

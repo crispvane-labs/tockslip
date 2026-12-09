@@ -215,4 +215,24 @@ mod tests {
             tagged_note
         ));
     }
+
+    #[test]
+    fn test_conflict_filename_obeys_98_byte_ceiling() {
+        let long_stem = "a".repeat(90);
+        let original = format!("{}.md", long_stem);
+        let conflict = filename::format_conflict_filename(&original, 14, 22, 9);
+        assert!(conflict.len() <= filename::MAX_FILENAME_UTF8_BYTES);
+        assert!(conflict.ends_with("_conflict_14_22_09.md"));
+    }
+
+    #[test]
+    fn test_search_rejects_oversized_and_deeply_nested_queries() {
+        let note = "# Alpha\nalpha beta";
+        let oversized = "alpha ".repeat(500);
+        assert!(oversized.len() > search::MAX_QUERY_UTF8_BYTES);
+        assert!(!search::matches_boolean_query(&oversized, "a.md", 0, note));
+
+        let deep = format!("{}alpha{}", "(".repeat(40), ")".repeat(40));
+        assert!(!search::matches_boolean_query(&deep, "a.md", 0, note));
+    }
 }

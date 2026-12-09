@@ -22,9 +22,13 @@ use std::collections::BTreeSet;
 use crate::filename::parse_slip_filename;
 use crate::lexer::{extract_atx_headers, extract_plain_tags};
 
+pub const MAX_QUERY_UTF8_BYTES: usize = 2_048;
+pub const MAX_NESTING_DEPTH: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueryExpr {
     MatchAll,
+    MatchNone,
     Or(Vec<QueryExpr>),
     And(Vec<QueryExpr>),
     Not(Box<QueryExpr>),
@@ -173,11 +177,13 @@ fn tokenize(query: &str) -> Vec<Token> {
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
+    overflowed: bool,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self { tokens, pos: 0, depth: 0, overflowed: false }
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -198,17 +204,28 @@ impl Parser {
         if self.tokens.is_empty() {
             return QueryExpr::MatchAll;
         }
-        self.parse_or()
+        let expr = self.parse_or();
+        if self.overflowed {
+            QueryExpr::MatchNone
+        } else {
+            expr
+        }
     }
 
     fn parse_or(&mut self) -> QueryExpr {
+        if self.overflowed {
+            return QueryExpr::MatchNone;
+        }
         let mut items = vec![self.parse_and()];
-        while matches!(self.peek(), Some(Token::Or)) {
+        while !self.overflowed && matches!(self.peek(), Some(Token::Or)) {
             self.next();
             if self.peek().is_none() || matches!(self.peek(), Some(Token::RParen)) {
                 break;
             }
             items.push(self.parse_and());
+        }
+        if self.overflowed {
+            return QueryExpr::MatchNone;
         }
         if items.len() == 1 {
             items.remove(0)
@@ -218,8 +235,12 @@ impl Parser {
     }
 
     fn parse_and(&mut self) -> QueryExpr {
+        if self.overflowed {
+            return QueryExpr::MatchNone;
+        }
         let mut items = Vec::new();
-        while let Some(tok) = self.peek() {
+        while !self.overflowed {
+            let Some(tok) = self.peek() else { break };
             match tok {
                 Token::RParen | Token::Or => break,
                 Token::And => {
@@ -229,6 +250,9 @@ impl Parser {
                 _ => items.push(self.parse_unary()),
             }
         }
+        if self.overflowed {
+            return QueryExpr::MatchNone;
+        }
         match items.len() {
             0 => QueryExpr::MatchAll,
             1 => items.remove(0),
@@ -237,26 +261,56 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> QueryExpr {
+        if self.overflowed {
+            return QueryExpr::MatchNone;
+        }
         if matches!(self.peek(), Some(Token::Minus)) {
+            if self.depth >= MAX_NESTING_DEPTH {
+                self.overflowed = true;
+                return QueryExpr::MatchNone;
+            }
+            self.depth += 1;
             self.next();
             let inner = self.parse_unary();
+            self.depth -= 1;
+            if self.overflowed {
+                return QueryExpr::MatchNone;
+            }
             return QueryExpr::Not(Box::new(inner));
         }
         self.parse_primary()
     }
 
     fn parse_primary(&mut self) -> QueryExpr {
+        if self.overflowed {
+            return QueryExpr::MatchNone;
+        }
         match self.next() {
             Some(Token::LParen) => {
+                if self.depth >= MAX_NESTING_DEPTH {
+                    self.overflowed = true;
+                    return QueryExpr::MatchNone;
+                }
+                self.depth += 1;
                 let expr = self.parse_or();
+                self.depth -= 1;
                 if matches!(self.peek(), Some(Token::RParen)) {
                     self.next();
                 }
-                expr
+                if self.overflowed { QueryExpr::MatchNone } else { expr }
             }
             Some(Token::Quoted(phrase)) => QueryExpr::Phrase(phrase.to_lowercase()),
             Some(Token::Word(w)) => parse_word_operator(&w),
-            Some(Token::Minus) => QueryExpr::Not(Box::new(self.parse_primary())),
+            Some(Token::Minus) => {
+                if self.depth >= MAX_NESTING_DEPTH {
+                    self.overflowed = true;
+                    return QueryExpr::MatchNone;
+                }
+                self.depth += 1;
+                let inner = self.parse_primary();
+                self.depth -= 1;
+                if self.overflowed { QueryExpr::MatchNone } else { QueryExpr::Not(Box::new(inner)) }
+            }
             Some(Token::And) | Some(Token::Or) | Some(Token::RParen) | None => QueryExpr::MatchAll,
         }
     }
@@ -366,6 +420,7 @@ fn contains_word_prefix(haystack_lower: &str, prefix_lower: &str) -> bool {
 pub fn evaluate_query_expr(expr: &QueryExpr, doc: &NoteSearchDocument) -> bool {
     match expr {
         QueryExpr::MatchAll => true,
+        QueryExpr::MatchNone => false,
         QueryExpr::Or(items) => items.iter().any(|e| evaluate_query_expr(e, doc)),
         QueryExpr::And(items) => items.iter().all(|e| evaluate_query_expr(e, doc)),
         QueryExpr::Not(inner) => !evaluate_query_expr(inner, doc),
@@ -408,6 +463,9 @@ pub fn matches_boolean_query(
     fallback_date_ymd: i32,
     body: &str,
 ) -> bool {
+    if query.len() > MAX_QUERY_UTF8_BYTES {
+        return false;
+    }
     if query.trim().is_empty() {
         return true;
     }

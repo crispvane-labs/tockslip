@@ -15,9 +15,18 @@ public struct VaultNoteEntry: Equatable, Identifiable, Sendable {
 
 public enum SaveOutcome: Equatable, Sendable {
     case emptyDraftNotPersisted
+    case unchangedClean
+    case adoptedExternalChange(String)
+    case skippedExternalDeletion
     case saved(URL)
     case renamedAndSaved(oldURL: URL, newURL: URL)
     case conflictForked(conflictURL: URL)
+}
+
+public struct NoteReadResult: Equatable, Sendable {
+    public let text: String
+    public let isValidUTF8: Bool
+    public let rawSHA256: String
 }
 
 public enum ExternalChangeOutcome: Equatable, Sendable {
@@ -37,6 +46,7 @@ public final class ActiveNoteSession {
     public private(set) var isFilenameFrozen: Bool
     public private(set) var lastDiskSHA256: String?
     public private(set) var lastSnapshotDate: Date?
+    public private(set) var isNonUTF8Legacy: Bool
     public var buffer: String
     public var isDirty: Bool
 
@@ -50,19 +60,27 @@ public final class ActiveNoteSession {
         self.isFilenameFrozen = false
         self.lastDiskSHA256 = nil
         self.lastSnapshotDate = nil
+        self.isNonUTF8Legacy = false
         self.buffer = ""
         self.isDirty = false
     }
 
-    public init(existingURL: URL, content: String, loadedAt: Date = Date()) {
+    public init(
+        existingURL: URL,
+        content: String,
+        isNonUTF8Legacy: Bool = false,
+        rawDiskSHA256: String? = nil,
+        loadedAt: Date = Date()
+    ) {
         self.sessionID = UUID()
         self.creationDate = loadedAt
         self.targetSubfolderRelativePath = nil
         self.fileURL = existingURL
         self.assignedSequence = TockslipCoreEngine.parseSlipFilename(existingURL.lastPathComponent)?.sequence
         self.isFilenameFrozen = true
-        self.lastDiskSHA256 = TockslipCoreEngine.sha256Hex(content)
+        self.lastDiskSHA256 = rawDiskSHA256 ?? TockslipCoreEngine.sha256Hex(content)
         self.lastSnapshotDate = nil
+        self.isNonUTF8Legacy = isNonUTF8Legacy
         self.buffer = content
         self.isDirty = false
     }
@@ -73,12 +91,13 @@ public final class ActiveNoteSession {
         }
     }
 
-    fileprivate func recordSavedDiskState(url: URL, sha256: String, sequence: UInt64?) {
+    fileprivate func recordSavedDiskState(url: URL, sha256: String, sequence: UInt64?, isNonUTF8Legacy: Bool = false) {
         self.fileURL = url
         if let sequence {
             self.assignedSequence = sequence
         }
         self.lastDiskSHA256 = sha256
+        self.isNonUTF8Legacy = isNonUTF8Legacy
         self.isDirty = false
     }
 
@@ -88,7 +107,7 @@ public final class ActiveNoteSession {
 }
 
 /// Hydration-aware, zero-churn folder & snapshot manager implementing Gates 1, 2, 6–9, 11, 12, 14, 21.
-public final class VaultFolderController {
+public final class VaultFolderController: @unchecked Sendable {
     public let rootFolderURL: URL
     public let snapshotsFolderURL: URL
     public let snapshotIntervalSeconds: TimeInterval
@@ -152,7 +171,10 @@ public final class VaultFolderController {
 
     // MARK: - Gate 14: Non-Destructive Recursive `.md` Indexing Skipping Hidden `.*` Folders & Symlinks
 
-    public func listNotes(matchingQuery query: String = "") -> [VaultNoteEntry] {
+    public func listNotes(
+        matchingQuery query: String = "",
+        isCancelled: (@Sendable () -> Bool)? = nil
+    ) -> [VaultNoteEntry] {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
             at: rootFolderURL,
@@ -173,16 +195,25 @@ public final class VaultFolderController {
         let canonicalRootPath = rootFolderURL.resolvingSymlinksInPath().standardizedFileURL.path
 
         while let itemURL = enumerator.nextObject() as? URL {
+            if isCancelled?() == true {
+                return []
+            }
+
             let name = itemURL.lastPathComponent
+            let itemValues = try? itemURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             if name.hasPrefix(".") {
-                if (try? itemURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                if itemValues?.isDirectory == true {
                     enumerator.skipDescendants()
                 }
                 continue
             }
 
-            if (try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                enumerator.skipDescendants()
+            if itemValues?.isSymbolicLink == true {
+                // Only call skipDescendants() on directory symlinks; calling it on a file symlink
+                // skips all remaining sibling files in the parent directory.
+                if itemValues?.isDirectory == true {
+                    enumerator.skipDescendants()
+                }
                 continue
             }
 
@@ -270,36 +301,60 @@ public final class VaultFolderController {
 
     // MARK: - Coordinated Read & Atomic Temp-Write + Rename
 
-    public func readNoteCoordinated(at url: URL) throws -> String {
+    public func readNoteResultCoordinated(at url: URL) throws -> NoteReadResult {
         guard Self.isStrictlyInsideVaultRoot(itemURL: url, rootURL: rootFolderURL) else {
             throw CocoaError(.fileReadNoPermission)
         }
         var coordError: NSError?
         var blockExecuted = false
-        var readResult: Result<String, Error> = .success("")
+        var readResult: Result<Data, Error> = .success(Data())
         let coordinator = NSFileCoordinator(filePresenter: nil)
 
         coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
             blockExecuted = true
             do {
-                let data = try Data(contentsOf: readURL)
-                readResult = .success(String(decoding: data, as: UTF8.self))
+                readResult = .success(try Data(contentsOf: readURL))
             } catch {
                 readResult = .failure(error)
             }
         }
+        let rawData: Data
         if blockExecuted {
-            return try readResult.get()
+            rawData = try readResult.get()
+        } else {
+            // Fallback when `filecoordinationd` Mach XPC is unavailable (e.g., restricted CI/CLI sandbox).
+            rawData = try Data(contentsOf: url)
         }
-        // Fallback when `filecoordinationd` Mach XPC is unavailable (e.g., restricted CI/CLI sandbox).
-        let fallbackData = try Data(contentsOf: url)
-        return String(decoding: fallbackData, as: UTF8.self)
+        let rawSHA = TockslipCoreEngine.sha256Hex(rawData)
+        if let validUTF8 = String(data: rawData, encoding: .utf8) {
+            return NoteReadResult(text: validUTF8, isValidUTF8: true, rawSHA256: rawSHA)
+        }
+        let lossyText = String(decoding: rawData, as: UTF8.self)
+        return NoteReadResult(text: lossyText, isValidUTF8: false, rawSHA256: rawSHA)
+    }
+
+    public func readNoteCoordinated(at url: URL) throws -> String {
+        try readNoteResultCoordinated(at: url).text
     }
 
     private func writeAtomicallyCoordinated(_ text: String, to destinationURL: URL) throws {
         let fm = FileManager.default
+        // Fail loudly if the user's vault root folder was unmounted, moved, or deleted;
+        // never silently re-create an empty directory on top of a disconnected cloud mount.
+        var isRootDir: ObjCBool = false
+        guard fm.fileExists(atPath: rootFolderURL.path, isDirectory: &isRootDir), isRootDir.boolValue else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+
         let parentDir = destinationURL.deletingLastPathComponent()
-        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        if parentDir.standardizedFileURL != rootFolderURL.standardizedFileURL {
+            guard Self.isStrictlyInsideVaultRoot(itemURL: parentDir, rootURL: rootFolderURL) else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            if !fm.fileExists(atPath: parentDir.path) {
+                try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            }
+        }
         guard Self.isStrictlyInsideVaultRoot(itemURL: destinationURL, rootURL: rootFolderURL) else {
             throw CocoaError(.fileWriteNoPermission)
         }
@@ -323,6 +378,54 @@ public final class VaultFolderController {
         }
         // Fallback POSIX atomic write + rename(2) when `filecoordinationd` XPC is isolated.
         try Data(text.utf8).write(to: destinationURL, options: .atomic)
+    }
+
+    private func allocateConflictURL(for originalURL: URL, now: Date) -> URL {
+        let dir = originalURL.deletingLastPathComponent()
+        let fm = FileManager.default
+        let baseName = TockslipCoreEngine.formatConflictFilename(
+            originalFilename: originalURL.lastPathComponent,
+            date: now,
+            calendar: calendar
+        )
+        let baseURL = dir.appendingPathComponent(baseName)
+        if !fm.fileExists(atPath: baseURL.path) {
+            return baseURL
+        }
+        for disambiguator in 2...999 {
+            let candidateName = TockslipCoreEngine.formatConflictFilename(
+                originalFilename: originalURL.lastPathComponent,
+                date: now,
+                calendar: calendar,
+                disambiguator: disambiguator
+            )
+            let candidateURL = dir.appendingPathComponent(candidateName)
+            if !fm.fileExists(atPath: candidateURL.path) {
+                return candidateURL
+            }
+        }
+        return baseURL
+    }
+
+    @discardableResult
+    public func writeEmergencySnapshot(for session: ActiveNoteSession, now: Date = Date()) -> URL? {
+        guard !session.buffer.isEmpty else { return nil }
+        let fm = FileManager.default
+        let recoveryDir = snapshotsFolderURL.appendingPathComponent("unsaved-recovery", isDirectory: true)
+        do {
+            try fm.createDirectory(at: recoveryDir, withIntermediateDirectories: true)
+            let stamp = Int64(now.timeIntervalSince1970 * 1000)
+            var candidate = recoveryDir.appendingPathComponent("recovery_\(stamp).md")
+            var suffix = 2
+            while fm.fileExists(atPath: candidate.path) {
+                candidate = recoveryDir.appendingPathComponent("recovery_\(stamp)_\(suffix).md")
+                suffix += 1
+            }
+            try Data(session.buffer.utf8).write(to: candidate, options: .atomic)
+            return candidate
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Gates 6–9, 11, 12, 21: Lazy Persist, Auto-Slug Within Session, Conflict Fork & Snapshots
@@ -361,21 +464,86 @@ public final class VaultFolderController {
             return .emptyDraftNotPersisted
         }
 
-        // Gate 12: Verify on-disk SHA-256 before writing so external cloud edits are never overwritten silently.
-        if FileManager.default.fileExists(atPath: currentURL.path),
-           let diskData = try? Data(contentsOf: currentURL) {
+        let fileExistsOnDisk = FileManager.default.fileExists(atPath: currentURL.path)
+
+        // Clean sessions never overwrite disk, never churn mtimes, and never resurrect externally deleted files.
+        // Only an unfrozen initial-session auto-slug rename (when disk content is unchanged) may rename the file.
+        if !session.isDirty {
+            guard fileExistsOnDisk else {
+                return .skippedExternalDeletion
+            }
+            let diskResult = try readNoteResultCoordinated(at: currentURL)
+            if let expectedHash = session.lastDiskSHA256, diskResult.rawSHA256 != expectedHash {
+                session.buffer = diskResult.text
+                session.recordSavedDiskState(
+                    url: currentURL,
+                    sha256: diskResult.rawSHA256,
+                    sequence: session.assignedSequence,
+                    isNonUTF8Legacy: !diskResult.isValidUTF8
+                )
+                return .adoptedExternalChange(diskResult.text)
+            }
+            if allowAutoSlugRename,
+               !session.isFilenameFrozen,
+               let seq = session.assignedSequence {
+                let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: session.creationDate)
+                let desiredName = TockslipCoreEngine.formatSlipFilename(
+                    year: comps.year ?? 2026,
+                    month: comps.month ?? 1,
+                    day: comps.day ?? 1,
+                    hour24: comps.hour ?? 0,
+                    minute: comps.minute ?? 0,
+                    second: comps.second ?? 0,
+                    sequence: seq,
+                    rawLine1: session.buffer
+                )
+                let otherLower = Set(
+                    existingNames
+                        .filter { $0.lowercased() != currentURL.lastPathComponent.lowercased() }
+                        .map { $0.lowercased() }
+                )
+                if desiredName != currentURL.lastPathComponent && !otherLower.contains(desiredName.lowercased()) {
+                    let newURL = currentURL.deletingLastPathComponent().appendingPathComponent(desiredName)
+                    if Self.isStrictlyInsideVaultRoot(itemURL: newURL, rootURL: rootFolderURL),
+                       !FileManager.default.fileExists(atPath: newURL.path) {
+                        try FileManager.default.moveItem(at: currentURL, to: newURL)
+                        session.recordSavedDiskState(
+                            url: newURL,
+                            sha256: diskResult.rawSHA256,
+                            sequence: seq,
+                            isNonUTF8Legacy: !diskResult.isValidUTF8
+                        )
+                        try? recordRollingSnapshotIfNeeded(for: session, now: now, force: false)
+                        return .renamedAndSaved(oldURL: currentURL, newURL: newURL)
+                    }
+                }
+            }
+            return .unchangedClean
+        }
+
+        // Gate 12: Verify on-disk SHA-256 before writing so external cloud edits or non-UTF-8 legacy
+        // bytes are never overwritten silently. Rebind session to the conflict fork so one collision
+        // creates exactly one fork rather than an unbounded storm on subsequent autosaves.
+        if fileExistsOnDisk {
+            if session.isNonUTF8Legacy {
+                let conflictURL = allocateConflictURL(for: currentURL, now: now)
+                try writeAtomicallyCoordinated(session.buffer, to: conflictURL)
+                let digest = TockslipCoreEngine.sha256Hex(session.buffer)
+                session.recordSavedDiskState(url: conflictURL, sha256: digest, sequence: session.assignedSequence)
+                session.freezeFilenameForFutureSessions()
+                try? recordRollingSnapshotIfNeeded(for: session, now: now, force: true)
+                return .conflictForked(conflictURL: conflictURL)
+            }
+            let diskData = try Data(contentsOf: currentURL)
             let currentDiskHash = TockslipCoreEngine.sha256Hex(diskData)
             if let expectedHash = session.lastDiskSHA256, currentDiskHash != expectedHash {
-                if session.isDirty {
-                    let conflictName = TockslipCoreEngine.formatConflictFilename(
-                        originalFilename: currentURL.lastPathComponent,
-                        date: now,
-                        calendar: calendar
-                    )
-                    let conflictURL = currentURL.deletingLastPathComponent().appendingPathComponent(conflictName)
-                    try writeAtomicallyCoordinated(session.buffer, to: conflictURL)
-                    return .conflictForked(conflictURL: conflictURL)
-                }
+                let conflictURL = allocateConflictURL(for: currentURL, now: now)
+                try writeAtomicallyCoordinated(session.buffer, to: conflictURL)
+                let digest = TockslipCoreEngine.sha256Hex(session.buffer)
+                session.recordSavedDiskState(url: conflictURL, sha256: digest, sequence: session.assignedSequence)
+                session.freezeFilenameForFutureSessions()
+                try? recordRollingSnapshotIfNeeded(for: session, now: now, force: true)
+                return .conflictForked(conflictURL: conflictURL)
             }
         }
 
@@ -426,22 +594,42 @@ public final class VaultFolderController {
               FileManager.default.fileExists(atPath: url.path) else {
             return .unchanged
         }
-        let diskText = try readNoteCoordinated(at: url)
-        let diskHash = TockslipCoreEngine.sha256Hex(diskText)
-        guard diskHash != session.lastDiskSHA256 else {
+        let diskResult = try readNoteResultCoordinated(at: url)
+        guard diskResult.rawSHA256 != session.lastDiskSHA256 else {
             return .unchanged
         }
         if !session.isDirty {
-            session.buffer = diskText
-            session.recordSavedDiskState(url: url, sha256: diskHash, sequence: session.assignedSequence)
-            return .cleanHotReloaded(diskText)
+            session.buffer = diskResult.text
+            session.recordSavedDiskState(
+                url: url,
+                sha256: diskResult.rawSHA256,
+                sequence: session.assignedSequence,
+                isNonUTF8Legacy: !diskResult.isValidUTF8
+            )
+            return .cleanHotReloaded(diskResult.text)
         }
         return .dirtyRequiresConflictFork
     }
 
-    /// Explicit manual rename (`Cmd + R`) preserving 7-OS filename safety.
+    /// Explicit manual rename (`Cmd + R`) preserving 7-OS filename safety, vault containment,
+    /// external-edit safety, and non-overwriting atomic move semantics.
     public func manualRenameSession(_ session: ActiveNoteSession, newTitleText: String) throws -> URL? {
-        guard let currentURL = session.fileURL else { return nil }
+        guard let initialURL = session.fileURL else { return nil }
+        guard Self.isStrictlyInsideVaultRoot(itemURL: initialURL, rootURL: rootFolderURL) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+
+        if session.isDirty {
+            _ = try saveSession(session, allowAutoSlugRename: false)
+        } else if FileManager.default.fileExists(atPath: initialURL.path) {
+            _ = try inspectExternalModification(for: session)
+        }
+
+        guard let currentURL = session.fileURL,
+              FileManager.default.fileExists(atPath: currentURL.path) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+
         let safeSlug = TockslipCoreEngine.sanitizeLine1Slug(newTitleText)
         guard !safeSlug.isEmpty else { return currentURL }
 
@@ -462,17 +650,24 @@ public final class VaultFolderController {
         }
 
         let targetURL = currentURL.deletingLastPathComponent().appendingPathComponent(targetName)
+        guard Self.isStrictlyInsideVaultRoot(itemURL: targetURL, rootURL: rootFolderURL) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         guard targetURL.standardizedFileURL != currentURL.standardizedFileURL else {
             return currentURL
         }
         if FileManager.default.fileExists(atPath: targetURL.path) {
-            return currentURL
+            throw CocoaError(.fileWriteFileExists)
         }
 
-        try writeAtomicallyCoordinated(session.buffer, to: targetURL)
-        try? FileManager.default.removeItem(at: currentURL)
-        let digest = TockslipCoreEngine.sha256Hex(session.buffer)
-        session.recordSavedDiskState(url: targetURL, sha256: digest, sequence: session.assignedSequence)
+        try FileManager.default.moveItem(at: currentURL, to: targetURL)
+        let preservedHash = session.lastDiskSHA256 ?? TockslipCoreEngine.sha256Hex(session.buffer)
+        session.recordSavedDiskState(
+            url: targetURL,
+            sha256: preservedHash,
+            sequence: session.assignedSequence,
+            isNonUTF8Legacy: session.isNonUTF8Legacy
+        )
         session.freezeFilenameForFutureSessions()
         return targetURL
     }
@@ -500,12 +695,27 @@ public final class VaultFolderController {
         }
 
         let fm = FileManager.default
-        let noteKey = TockslipCoreEngine.sanitizeLine1Slug(url.deletingPathExtension().lastPathComponent)
-        let bucketDir = snapshotsFolderURL.appendingPathComponent(noteKey.isEmpty ? "slip" : noteKey, isDirectory: true)
+        let canonicalRootPath = rootFolderURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let stdPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let relPath: String
+        if stdPath.hasPrefix(canonicalRootPath + "/") {
+            relPath = String(stdPath.dropFirst(canonicalRootPath.count + 1))
+        } else {
+            relPath = url.lastPathComponent
+        }
+        let pathHashPrefix = String(TockslipCoreEngine.sha256Hex(relPath).prefix(10))
+        let rawSlug = TockslipCoreEngine.sanitizeLine1Slug(url.deletingPathExtension().lastPathComponent)
+        let bucketName = "\(rawSlug.isEmpty ? "slip" : rawSlug)-\(pathHashPrefix)"
+        let bucketDir = snapshotsFolderURL.appendingPathComponent(bucketName, isDirectory: true)
         try fm.createDirectory(at: bucketDir, withIntermediateDirectories: true)
 
         let stamp = Int64(now.timeIntervalSince1970 * 1000)
-        let snapURL = bucketDir.appendingPathComponent("snapshot_\(stamp).md")
+        var snapURL = bucketDir.appendingPathComponent("snapshot_\(stamp).md")
+        var collisionIndex = 2
+        while fm.fileExists(atPath: snapURL.path) {
+            snapURL = bucketDir.appendingPathComponent("snapshot_\(stamp)_\(collisionIndex).md")
+            collisionIndex += 1
+        }
         try Data(session.buffer.utf8).write(to: snapURL, options: .atomic)
         session.markSnapshotRecorded(at: now)
     }
