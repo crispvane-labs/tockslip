@@ -13,6 +13,12 @@ import Foundation
 /// - Zero inline autocomplete popups (`complete(_:)` disabled) & zero smart substitutions
 @MainActor
 public final class InertPlainTextView: NSTextView {
+    public static let defaultBodyFontSize: CGFloat = 15.0
+    public static let minBodyFontSize: CGFloat = 11.0
+    public static let maxBodyFontSize: CGFloat = 32.0
+    public static let zoomStepPoints: CGFloat = 1.5
+
+    public private(set) var currentBodyFontSize: CGFloat = InertPlainTextView.defaultBodyFontSize
     public var onEscapeFocusExit: (() -> Void)?
 
     public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
@@ -61,7 +67,7 @@ public final class InertPlainTextView: NSTextView {
         insertionPointColor = .labelColor
         textContainerInset = NSSize(width: 32, height: 28)
 
-        let bodyFont = Self.bodyMonospaceFont()
+        let bodyFont = Self.bodyMonospaceFont(size: currentBodyFontSize)
         let paragraph = Self.defaultParagraphStyle(for: bodyFont)
         font = bodyFont
         defaultParagraphStyle = paragraph
@@ -80,17 +86,39 @@ public final class InertPlainTextView: NSTextView {
         NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
-    public static func headerMonospaceFont(level: Int) -> NSFont {
-        let size: CGFloat
+    public static func headerMonospaceFont(level: Int, baseBodySize: CGFloat = defaultBodyFontSize) -> NSFont {
+        let scale = baseBodySize / defaultBodyFontSize
+        let rawSize: CGFloat
         switch level {
-        case 1: size = 23
-        case 2: size = 20
-        case 3: size = 18
-        case 4: size = 16.5
-        case 5: size = 15.5
-        default: size = 15
+        case 1: rawSize = 23
+        case 2: rawSize = 20
+        case 3: rawSize = 18
+        case 4: rawSize = 16.5
+        case 5: rawSize = 15.5
+        default: rawSize = 15
         }
-        return NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+        return NSFont.monospacedSystemFont(ofSize: rawSize * scale, weight: .bold)
+    }
+
+    public func zoomInFont() {
+        currentBodyFontSize = min(Self.maxBodyFontSize, currentBodyFontSize + Self.zoomStepPoints)
+        let savedRange = selectedRange()
+        applyTwoPrimitiveStyling()
+        setSelectedRange(savedRange)
+    }
+
+    public func zoomOutFont() {
+        currentBodyFontSize = max(Self.minBodyFontSize, currentBodyFontSize - Self.zoomStepPoints)
+        let savedRange = selectedRange()
+        applyTwoPrimitiveStyling()
+        setSelectedRange(savedRange)
+    }
+
+    public func resetFontZoom() {
+        currentBodyFontSize = Self.defaultBodyFontSize
+        let savedRange = selectedRange()
+        applyTwoPrimitiveStyling()
+        setSelectedRange(savedRange)
     }
 
     public static func defaultParagraphStyle(for font: NSFont) -> NSParagraphStyle {
@@ -177,7 +205,7 @@ public final class InertPlainTextView: NSTextView {
         guard let storage = textStorage else { return }
         let fullText = string
         let fullRange = NSRange(location: 0, length: (fullText as NSString).length)
-        let bodyFont = Self.bodyMonospaceFont()
+        let bodyFont = Self.bodyMonospaceFont(size: currentBodyFontSize)
         let paragraph = Self.defaultParagraphStyle(for: bodyFont)
 
         storage.beginEditing()
@@ -196,7 +224,7 @@ public final class InertPlainTextView: NSTextView {
             if NSMaxRange(header.nsRange) <= fullRange.length {
                 storage.addAttributes(
                     [
-                        .font: Self.headerMonospaceFont(level: header.level),
+                        .font: Self.headerMonospaceFont(level: header.level, baseBodySize: currentBodyFontSize),
                         .foregroundColor: NSColor.labelColor
                     ],
                     range: header.nsRange

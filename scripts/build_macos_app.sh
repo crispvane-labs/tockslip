@@ -2,15 +2,14 @@
 # Copyright 2026 Tockslip Contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Reproducible offline macOS .app bundle builder.
-# Uses /tmp/tockslip-build for ephemeral compiler caches so cloud-mounted
-# project workspaces remain lightweight and 100% free of absolute build paths.
+# Reproducible offline macOS .app bundle builder with zero-metadata AppIcon.icns,
+# ad-hoc zero-network App Sandbox code signing, and SHA-256 release checksums.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRATCH_ROOT="${TOCKSLIP_BUILD_SCRATCH:-/tmp/tockslip-build}"
-APP_OUT_DIR="${1:-$SCRATCH_ROOT/Tockslip.app}"
+APP_OUT_DIR="${1:-$REPO_ROOT/dist/Tockslip.app}"
 
 mkdir -p "$SCRATCH_ROOT/clang-cache" "$SCRATCH_ROOT/module-cache"
 export CLANG_MODULE_CACHE_PATH="$SCRATCH_ROOT/clang-cache"
@@ -20,6 +19,7 @@ SWIFT_EXTRA_FLAGS=(
     -Xswiftc -module-cache-path
     -Xswiftc "$SCRATCH_ROOT/module-cache"
 )
+
 echo "==> Staging clean-path zero-PII source snapshot..."
 STAGE_SRC="$SCRATCH_ROOT/tockslip"
 rm -rf "$STAGE_SRC"
@@ -35,6 +35,10 @@ if command -v cargo >/dev/null 2>&1; then
         -Xlinker "$SCRATCH_ROOT/cargo-target/release/libtockslip_core.a"
     )
 fi
+
+echo "==> Generating zero-metadata AppIcon.icns..."
+ICON_OUT="$SCRATCH_ROOT/AppIcon.icns"
+/usr/bin/python3 "$REPO_ROOT/scripts/generate_app_icon.py" "$ICON_OUT"
 
 echo "==> Compiling Native Swift 6 / AppKit executable (Tockslip)..."
 /usr/bin/swift build \
@@ -55,5 +59,13 @@ cp "$BIN_PATH" "$APP_OUT_DIR/Contents/MacOS/Tockslip"
 chmod +x "$APP_OUT_DIR/Contents/MacOS/Tockslip"
 cp "$STAGE_SRC/macos/Info.plist" "$APP_OUT_DIR/Contents/Info.plist"
 cp "$STAGE_SRC/macos/PrivacyInfo.xcprivacy" "$APP_OUT_DIR/Contents/Resources/PrivacyInfo.xcprivacy"
+cp "$ICON_OUT" "$APP_OUT_DIR/Contents/Resources/AppIcon.icns"
 
-echo "==> Bundle assembled cleanly: $APP_OUT_DIR"
+echo "==> Signing bundle ad-hoc with zero-network App.entitlements..."
+/usr/bin/codesign --force --sign - --entitlements "$STAGE_SRC/macos/App.entitlements" "$APP_OUT_DIR"
+/usr/bin/codesign --verify --deep --strict "$APP_OUT_DIR"
+
+SUM_DIR="$(dirname "$APP_OUT_DIR")"
+(cd "$SUM_DIR" && /usr/bin/shasum -a 256 "Tockslip.app/Contents/MacOS/Tockslip" "Tockslip.app/Contents/Resources/AppIcon.icns" > "SHA256SUMS.txt")
+
+echo "==> Signed zero-network bundle & checksums ready: $APP_OUT_DIR"

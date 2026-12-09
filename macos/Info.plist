@@ -8,6 +8,8 @@
     <string>Tockslip</string>
     <key>CFBundleExecutable</key>
     <string>Tockslip</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>org.crispvane.tockslip</string>
     <key>CFBundleInfoDictionaryVersion</key>

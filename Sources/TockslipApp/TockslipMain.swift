@@ -12,14 +12,20 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
     private var mainWindow: NSWindow!
     private var helpWindow: NSWindow?
+    private var snapshotsWindow: NSWindow?
+    private var snapshotsTableView: NSTableView?
+    private var snapshotPreviewView: InertPlainTextView?
     private var masterSearchField: NSSearchField!
     private var notesTableView: NSTableView!
     private var editorTextView: InertPlainTextView!
     private var conflictBannerLabel: NSTextField!
 
     private var folderController: VaultFolderController!
+    private var snapshotStore: SnapshotRecoveryStore!
+    private var directoryWatcher: VaultDirectoryWatcher?
     private var activeSecurityScopedURL: URL?
     private var visibleNotes: [VaultNoteEntry] = []
+    private var availableSnapshots: [SnapshotRecord] = []
     private var currentSession = ActiveNoteSession()
     private var saveDebounceWorkItem: DispatchWorkItem?
     private var autoSlugWorkItem: DispatchWorkItem?
@@ -35,7 +41,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let initialFolder = resolveInitialVaultFolder()
-        folderController = VaultFolderController(rootFolderURL: initialFolder)
+        configureVaultFolder(initialFolder)
 
         buildMainMenu()
         buildMainWindow()
@@ -47,11 +53,46 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        directoryWatcher?.stop()
         flushCurrentSession(freezeFilename: true)
+        snapshotStore?.pruneSnapshots(maxPerNoteBucket: 50)
         activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
     }
 
-    // MARK: - Vault Folder Resolution & Security-Scoped Bookmark Persistence
+    // MARK: - Vault Folder & Live Cloud-Sync Watcher Setup
+
+    private func configureVaultFolder(_ folderURL: URL) {
+        directoryWatcher?.stop()
+        folderController = VaultFolderController(rootFolderURL: folderURL)
+        snapshotStore = SnapshotRecoveryStore(snapshotsRootURL: folderController.snapshotsFolderURL)
+
+        directoryWatcher = VaultDirectoryWatcher(url: folderURL, debounceInterval: 0.25) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleExternalDirectoryChange()
+            }
+        }
+        _ = directoryWatcher?.start()
+    }
+
+    private func handleExternalDirectoryChange() {
+        if let outcome = try? folderController.inspectExternalModification(for: currentSession) {
+            switch outcome {
+            case .unchanged:
+                break
+            case .cleanHotReloaded(let updatedText):
+                let savedRange = editorTextView.selectedRange()
+                isProgrammaticBufferLoad = true
+                editorTextView.string = updatedText
+                editorTextView.applyTwoPrimitiveStyling()
+                let clampedLoc = min(savedRange.location, (updatedText as NSString).length)
+                editorTextView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+                isProgrammaticBufferLoad = false
+            case .dirtyRequiresConflictFork:
+                persistActiveBuffer(allowAutoSlug: false)
+            }
+        }
+        refreshNotesListPreservingEditorCaret()
+    }
 
     private func resolveInitialVaultFolder() -> URL {
         if let data = UserDefaults.standard.data(forKey: Self.bookmarkDefaultsKey) {
@@ -93,7 +134,6 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         splitView.dividerStyle = .thin
         splitView.autoresizingMask = [.width, .height]
 
-        // Left Pane: Master Search Box + Pure Chronological Notes Table (Zero Tags Button, Zero Counts)
         let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 290, height: 680))
 
         masterSearchField = NSSearchField()
@@ -111,6 +151,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         notesTableView.addTableColumn(col)
         notesTableView.dataSource = self
         notesTableView.delegate = self
+        notesTableView.setAccessibilityLabel("Chronological Notes List")
 
         let tableScroll = NSScrollView()
         tableScroll.documentView = notesTableView
@@ -132,7 +173,6 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
         ])
 
-        // Right Pane: Transient Conflict Alert (Hidden Unless Needed) + Inert 2-Primitive Editor
         let editorContainer = NSView(frame: NSRect(x: 0, y: 0, width: 750, height: 680))
 
         conflictBannerLabel = NSTextField(labelWithString: "")
@@ -180,7 +220,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         mainWindow.makeKeyAndOrderFront(nil)
     }
 
-    // MARK: - macOS Menu Bar + Offline Zero-PII `Help` Menu Operator Catalog (Gate 20)
+    // MARK: - macOS Menu Bar + View Zoom + Snapshot Recovery + Offline Zero-PII `Help`
 
     private func buildMainMenu() {
         let mainMenu = NSMenu()
@@ -201,6 +241,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         fileMenu.addItem(withTitle: "New Unique Slip", action: #selector(handleNewSlipCommand(_:)), keyEquivalent: "n")
         fileMenu.addItem(withTitle: "Select Notes Folder…", action: #selector(handleSelectFolderCommand(_:)), keyEquivalent: "o")
         fileMenu.addItem(withTitle: "Rename Current Slip Slug…", action: #selector(handleManualRenameCommand(_:)), keyEquivalent: "r")
+
+        let snapshotsItem = NSMenuItem(
+            title: "Browse Local Recovery Snapshots…",
+            action: #selector(handleOpenSnapshotsBrowser(_:)),
+            keyEquivalent: "R"
+        )
+        snapshotsItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(snapshotsItem)
+
         fileMenu.addItem(.separator())
         let trashItem = NSMenuItem(
             title: "Move Slip to Trash",
@@ -211,7 +260,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         fileMenu.addItem(trashItem)
         fileMenuItem.submenu = fileMenu
 
-        // Edit & Search Menu (Cmd+F In-Note vs Cmd+Shift+F Master Search Box)
+        // Edit & Search Menu
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
         let editMenu = NSMenu(title: "Edit")
@@ -232,6 +281,18 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         masterSearch.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(masterSearch)
         editMenuItem.submenu = editMenu
+
+        // View Menu (WCAG 2.2 AA SF Mono Font Zoom)
+        let viewMenuItem = NSMenuItem()
+        mainMenu.addItem(viewMenuItem)
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(withTitle: "Zoom In Font", action: #selector(handleZoomInFont(_:)), keyEquivalent: "+")
+        let eqZoom = NSMenuItem(title: "Zoom In Font (Alternate)", action: #selector(handleZoomInFont(_:)), keyEquivalent: "=")
+        eqZoom.isAlternate = true
+        viewMenu.addItem(eqZoom)
+        viewMenu.addItem(withTitle: "Zoom Out Font", action: #selector(handleZoomOutFont(_:)), keyEquivalent: "-")
+        viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
+        viewMenuItem.submenu = viewMenu
 
         // Help Menu (Static Zero-PII Typed Search Operator Catalog)
         let helpMenuItem = NSMenuItem()
@@ -268,6 +329,18 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     @objc private func handleNewSlipCommand(_ sender: Any?) {
         flushCurrentSession(freezeFilename: true)
         startNewEmptySlipSession()
+    }
+
+    @objc private func handleZoomInFont(_ sender: Any?) {
+        editorTextView.zoomInFont()
+    }
+
+    @objc private func handleZoomOutFont(_ sender: Any?) {
+        editorTextView.zoomOutFont()
+    }
+
+    @objc private func handleResetFontZoom(_ sender: Any?) {
+        editorTextView.resetFontZoom()
     }
 
     private func startNewEmptySlipSession() {
@@ -308,7 +381,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
                 activeSecurityScopedURL = pickedURL
             }
 
-            folderController = VaultFolderController(rootFolderURL: pickedURL)
+            configureVaultFolder(pickedURL)
             mainWindow.title = "Tockslip — \(pickedURL.lastPathComponent)"
             refreshNotesList()
             startNewEmptySlipSession()
@@ -342,6 +415,119 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         _ = try? folderController.moveNoteToSystemTrash(at: url)
         refreshNotesList()
         startNewEmptySlipSession()
+    }
+
+    // MARK: - Local Rolling Snapshot Recovery Browser (`Cmd + Shift + R`)
+
+    @objc private func handleOpenSnapshotsBrowser(_ sender: Any?) {
+        flushCurrentSession(freezeFilename: false)
+        availableSnapshots = snapshotStore.listAllSnapshots()
+
+        if snapshotsWindow == nil {
+            let win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 820, height: 520),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            win.center()
+            win.title = "Tockslip — Local 5-Minute Recovery Snapshots"
+
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 820, height: 520))
+            let split = NSSplitView()
+            split.isVertical = true
+            split.dividerStyle = .thin
+            split.translatesAutoresizingMaskIntoConstraints = false
+
+            let snapTable = NSTableView()
+            snapTable.headerView = nil
+            snapTable.rowHeight = 28
+            let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SnapshotColumn"))
+            snapTable.addTableColumn(col)
+            snapTable.dataSource = self
+            snapTable.delegate = self
+            snapTable.setAccessibilityLabel("Local Recovery Snapshots List")
+            self.snapshotsTableView = snapTable
+
+            let leftScroll = NSScrollView()
+            leftScroll.documentView = snapTable
+            leftScroll.hasVerticalScroller = true
+
+            let preview = InertPlainTextView()
+            preview.isEditable = false
+            preview.setAccessibilityLabel("Snapshot Plain-Text Preview")
+            self.snapshotPreviewView = preview
+
+            let rightScroll = NSScrollView()
+            rightScroll.documentView = preview
+            rightScroll.hasVerticalScroller = true
+
+            split.addSubview(leftScroll)
+            split.addSubview(rightScroll)
+            split.setPosition(320, ofDividerAt: 0)
+
+            let restoreButton = NSButton(
+                title: "Restore Selected Snapshot as New Slip",
+                target: self,
+                action: #selector(handleRestoreSelectedSnapshot(_:))
+            )
+            restoreButton.bezelStyle = .rounded
+            restoreButton.translatesAutoresizingMaskIntoConstraints = false
+
+            container.addSubview(split)
+            container.addSubview(restoreButton)
+
+            NSLayoutConstraint.activate([
+                split.topAnchor.constraint(equalTo: container.topAnchor),
+                split.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                split.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                split.bottomAnchor.constraint(equalTo: restoreButton.topAnchor, constant: -10),
+
+                restoreButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+                restoreButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+                restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
+            ])
+
+            win.contentView = container
+            snapshotsWindow = win
+        }
+
+        snapshotsTableView?.reloadData()
+        if !availableSnapshots.isEmpty {
+            snapshotsTableView?.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            updateSnapshotPreview()
+        } else {
+            snapshotPreviewView?.string = "No local recovery snapshots recorded yet."
+        }
+        snapshotsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func handleRestoreSelectedSnapshot(_ sender: Any?) {
+        guard let row = snapshotsTableView?.selectedRow,
+              availableSnapshots.indices.contains(row) else { return }
+        let record = availableSnapshots[row]
+        guard let restoredURL = try? snapshotStore.restoreSnapshotAsNewSlip(record, into: folderController) else {
+            return
+        }
+        snapshotsWindow?.close()
+        refreshNotesList()
+        if let content = try? folderController.readNoteCoordinated(at: restoredURL) {
+            currentSession = ActiveNoteSession(existingURL: restoredURL, content: content)
+            isProgrammaticBufferLoad = true
+            editorTextView.string = content
+            editorTextView.applyTwoPrimitiveStyling()
+            isProgrammaticBufferLoad = false
+            editorTextView.focusBodyCaretAtStart(in: mainWindow)
+        }
+    }
+
+    private func updateSnapshotPreview() {
+        guard let row = snapshotsTableView?.selectedRow,
+              availableSnapshots.indices.contains(row),
+              let preview = snapshotPreviewView else { return }
+        let text = (try? snapshotStore.readSnapshotContent(availableSnapshots[row])) ?? ""
+        preview.string = text
+        preview.applyTwoPrimitiveStyling()
     }
 
     @objc private func handleOpenHelpReference(_ sender: Any?) {
@@ -381,7 +567,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         refreshNotesList()
     }
 
-    // MARK: - NSTextViewDelegate & Debounced Persistence (Zero Focus Hijack)
+    // MARK: - NSTextViewDelegate & Debounced Persistence
 
     func textDidChange(_ notification: Notification) {
         guard !isProgrammaticBufferLoad else { return }
@@ -445,7 +631,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         }
     }
 
-    // MARK: - Master Search Box & Sidebar Table
+    // MARK: - Master Search Box & Table Views
 
     func controlTextDidChange(_ obj: Notification) {
         refreshNotesList()
@@ -468,19 +654,32 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        visibleNotes.count
+        if tableView === snapshotsTableView {
+            return availableSnapshots.count
+        }
+        return visibleNotes.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if tableView === snapshotsTableView {
+            guard availableSnapshots.indices.contains(row) else { return nil }
+            let snap = availableSnapshots[row]
+            let formatter = ISO8601DateFormatter()
+            let label = "\(snap.noteBucketName) — \(formatter.string(from: snap.capturedAt))"
+            return makeMonospaceCell(in: tableView, id: "SnapCell", text: label)
+        }
         guard visibleNotes.indices.contains(row) else { return nil }
-        let entry = visibleNotes[row]
-        let id = NSUserInterfaceItemIdentifier("SlipCell")
+        return makeMonospaceCell(in: tableView, id: "SlipCell", text: visibleNotes[row].relativePath)
+    }
+
+    private func makeMonospaceCell(in tableView: NSTableView, id: String, text: String) -> NSTableCellView {
+        let itemID = NSUserInterfaceItemIdentifier(id)
         let cell: NSTableCellView
-        if let reused = tableView.makeView(withIdentifier: id, owner: self) as? NSTableCellView {
+        if let reused = tableView.makeView(withIdentifier: itemID, owner: self) as? NSTableCellView {
             cell = reused
         } else {
             cell = NSTableCellView()
-            cell.identifier = id
+            cell.identifier = itemID
             let tf = NSTextField(labelWithString: "")
             tf.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
             tf.lineBreakMode = .byTruncatingTail
@@ -493,11 +692,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
                 tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
-        cell.textField?.stringValue = entry.relativePath
+        cell.textField?.stringValue = text
         return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        if let table = notification.object as? NSTableView, table === snapshotsTableView {
+            updateSnapshotPreview()
+            return
+        }
         let row = notesTableView.selectedRow
         guard visibleNotes.indices.contains(row) else { return }
         let selected = visibleNotes[row]
