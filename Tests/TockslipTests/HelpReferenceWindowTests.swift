@@ -39,6 +39,7 @@ final class HelpReferenceWindowTests: XCTestCase {
         XCTAssertTrue(textView.string.contains("is:untagged"))
         XCTAssertTrue(textView.string.contains("intitle:"))
         XCTAssertTrue(textView.string.contains("Cmd + Shift + F"))
+        XCTAssertTrue(textView.string.contains("Cmd + W"))
 
         let container = try XCTUnwrap(textView.textContainer)
         let layoutManager = try XCTUnwrap(textView.layoutManager)
@@ -81,6 +82,10 @@ final class HelpReferenceWindowTests: XCTestCase {
         XCTAssertTrue(textView.string.contains("has:tag"))
         XCTAssertTrue(textView.string.contains("is:untagged"))
         XCTAssertTrue(textView.string.contains("System Trash"))
+        XCTAssertTrue(textView.string.contains("Cmd + W"))
+        XCTAssertTrue(textView.string.contains("NOT SAVED"))
+        XCTAssertTrue(textView.string.contains("2,048"))
+        XCTAssertTrue(textView.string.contains("256"))
 
         let container = try XCTUnwrap(textView.textContainer)
         let layoutManager = try XCTUnwrap(textView.layoutManager)

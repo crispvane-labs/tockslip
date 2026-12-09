@@ -1,8 +1,9 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 1,
+  "version": 2,
   "metadata": {
+    "timestamp": "2026-12-09T22:41:45Z",
     "component": {
       "type": "application",
       "name": "tockslip",
@@ -14,7 +15,7 @@
           }
         }
       ],
-      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS powered by Swift 6 AppKit and a zero-dependency portable Rust core."
+      "description": "Air-gapped, Hardened Runtime, body-caret-first plain-Markdown Zettelkasten slip-box for macOS powered by Swift 6 AppKit and a zero-dependency portable Rust core."
     }
   },
   "components": [
