@@ -65,13 +65,21 @@ Expected entitlement keys (`3` total, `0` network keys):
 | **WCAG 2.2 AA / European Accessibility Act (EAA)** | Full keyboard-only operation (`Cmd + N`, `Cmd + O`, `Cmd + Shift + F`, `Cmd + F`, `Cmd + R`, `Cmd + Shift + R`, `Cmd + =` / `Cmd + -` / `Cmd + 0`, `Esc` focus-trap exit) and AppKit VoiceOver accessibility labels |
 
 ### Optional Off-Repo Developer ID Notarization / Mac App Store Signing
-The Git repository intentionally tracks **zero** signing certificates, Apple Team IDs, `.p12` files, or `.p8` App Store Connect keys. Default local/FOSS builds are signed ad-hoc (`--sign -`) with Hardened Runtime (`--options runtime`); macOS Gatekeeper may quarantine unsigned/ad-hoc downloads from the internet unless signed with an Apple Developer ID certificate and notarized via `xcrun notarytool`. When distributing a notarized Developer ID build outside Git, pass `TOCKSLIP_CODESIGN_IDENTITY`:
+The Git repository intentionally tracks **zero** signing certificates, Apple Team IDs, `.p12` files, or `.p8` App Store Connect keys. Default local/FOSS builds are signed ad-hoc (`--sign -`) with Hardened Runtime (`--options runtime`); macOS Gatekeeper may quarantine unsigned/ad-hoc downloads from the internet unless signed with an Apple Developer ID certificate and notarized via `xcrun notarytool`.
+
+To produce a notarized, stapled, Gatekeeper-verified `.dmg` using isolated local macOS Keychain credentials (zero secrets in Git):
 
 ```sh
+# One-time local Keychain profile setup (outside Git):
+xcrun notarytool store-credentials "tockslip-notary" \
+  --apple-id "<your-apple-id>" \
+  --team-id "<your-team-id>" \
+  --password "<app-specific-password>"
+
+# Build Universal Rust-FFI bundle, sign with --timestamp, notarize, staple & verify:
 TOCKSLIP_CODESIGN_IDENTITY="Developer ID Application: <Isolated Off-Repo Identity>" \
-  ./scripts/build_macos_app.sh dist/Tockslip.app
-./scripts/package_dmg.sh 0.1.0
-./scripts/smoke_test_bundle.sh dist/Tockslip.app
+TOCKSLIP_NOTARY_PROFILE="tockslip-notary" \
+  ./scripts/notarize_release.sh 0.1.0
 ```
 
 ---
