@@ -1,0 +1,73 @@
+# Copyright 2026 Tockslip Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Tockslip CI & SLSA Provenance
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build-test-audit:
+    name: Rust Core + Swift 6 Universal macOS Build & Zero-PII Audit
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust stable targets (arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Run zero-dependency Rust core unit tests
+        run: cargo test --manifest-path core/Cargo.toml --locked
+
+      - name: Verify Zero-PII pre-commit and governance invariants
+        run: |
+          python3 .githooks/pre-commit --all
+          test -f LICENSE
+          test -f PRIVACY.md
+          test -f SECURITY.md
+          test -f TRADEMARK_NOTICE.md
+          test -f THIRD_PARTY_NOTICES.md
+          test -f sbom.cdx.json
+          test -f macos/PrivacyInfo.xcprivacy
+
+      - name: Run Swift 6 XCTest suite
+        run: swift test
+
+      - name: Build Universal macOS bundle & release archives
+        run: |
+          ./scripts/build_macos_app.sh dist/Tockslip.app
+          ./scripts/package_dmg.sh 0.1.0
+
+      - name: Verify zero-network App Sandbox entitlements & Zero-PII binary hygiene
+        run: |
+          ENT_OUT="$(/usr/bin/codesign -d --entitlements :- dist/Tockslip.app 2>/dev/null)"
+          if echo "$ENT_OUT" | grep -q "com.apple.security.network"; then
+            echo "ERROR: Unexpected network entitlement detected!"
+            exit 1
+          fi
+          USER_PATH_TOKEN="/""Users/"
+          if /usr/bin/strings dist/Tockslip.app/Contents/MacOS/Tockslip | grep -q "$USER_PATH_TOKEN"; then
+            echo "ERROR: Local user-home path leaked in compiled Mach-O binary!"
+            exit 1
+          fi
+
+      - name: Attest SLSA Build Provenance for release package
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/Tockslip-0.1.0-macOS.zip"

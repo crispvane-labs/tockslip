@@ -42,20 +42,38 @@ def git_output(args: list[str]) -> str:
 
 
 def main() -> int:
+    scan_all = "--all" in sys.argv[1:]
     errors: list[str] = []
 
-    for key in ("user.email",):
-        email = git_output(["config", "--get", key]).lower()
-        if not email or not (
-            email.endswith("@users.noreply.github.com")
-            or email.endswith(".users.noreply.github.com")
-        ):
-            errors.append(
-                f"Git {key} ({email!r}) must use a neutral GitHub noreply address."
-            )
+    if scan_all:
+        history_emails = git_output(["log", "--all", "--format=%ae\n%ce"]).splitlines()
+        for raw_email in history_emails:
+            email = raw_email.strip().lower()
+            if not email:
+                continue
+            if not (
+                email.endswith("@users.noreply.github.com")
+                or email.endswith(".users.noreply.github.com")
+            ):
+                errors.append(
+                    f"Git commit history email ({email!r}) must use a neutral GitHub noreply address."
+                )
+        candidates = git_output(["ls-files"]).splitlines()
+    else:
+        for key in ("user.email",):
+            email = git_output(["config", "--get", key]).lower()
+            if not email or not (
+                email.endswith("@users.noreply.github.com")
+                or email.endswith(".users.noreply.github.com")
+            ):
+                errors.append(
+                    f"Git {key} ({email!r}) must use a neutral GitHub noreply address."
+                )
+        candidates = git_output(
+            ["diff", "--cached", "--name-only", "--diff-filter=ACMR"]
+        ).splitlines()
 
-    staged = git_output(["diff", "--cached", "--name-only", "--diff-filter=ACMR"])
-    for rel in staged.splitlines():
+    for rel in candidates:
         rel = rel.strip()
         if not rel:
             continue
