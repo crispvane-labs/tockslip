@@ -41,6 +41,19 @@ char *tockslip_format_filename(
 );
 
 /*
+ * Formats a non-destructive external cloud-sync conflict fork filename:
+ * <stem>_conflict_HH_mm_ss.md, strictly capped at <= 98 UTF-8 bytes on a valid
+ * UTF-8 boundary across all 7 target operating systems.
+ * Caller must free the returned UTF-8 C string via tockslip_free_string().
+ */
+char *tockslip_format_conflict_filename(
+    const char *original_filename,
+    uint32_t hour24,
+    uint32_t minute,
+    uint32_t second
+);
+
+/*
  * Scans a newline-delimited list of existing filenames in the target folder
  * and returns the next stateless ascending sequence index: max(existing_N) + 1
  * (starting at 1 when no numbered notes exist).

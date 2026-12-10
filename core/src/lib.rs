@@ -63,6 +63,18 @@ pub extern "C" fn tockslip_format_filename(
 }
 
 #[no_mangle]
+pub extern "C" fn tockslip_format_conflict_filename(
+    original_filename: *const c_char,
+    hour24: u32,
+    minute: u32,
+    second: u32,
+) -> *mut c_char {
+    let orig = cstr_to_str(original_filename);
+    let formatted = filename::format_conflict_filename(orig, hour24, minute, second);
+    string_to_c_char(formatted)
+}
+
+#[no_mangle]
 pub extern "C" fn tockslip_next_sequence_index(newline_separated_filenames: *const c_char) -> u64 {
     let raw = cstr_to_str(newline_separated_filenames);
     filename::next_sequence_index(raw.lines().filter(|l| !l.trim().is_empty()))
@@ -234,5 +246,16 @@ mod tests {
 
         let deep = format!("{}alpha{}", "(".repeat(40), ")".repeat(40));
         assert!(!search::matches_boolean_query(&deep, "a.md", 0, note));
+    }
+
+    #[test]
+    fn test_c_abi_format_conflict_filename() {
+        let orig = CString::new(format!("{}.md", "b".repeat(92))).expect("valid CString");
+        let ptr = tockslip_format_conflict_filename(orig.as_ptr(), 9, 5, 3);
+        assert!(!ptr.is_null());
+        let out = unsafe { CStr::from_ptr(ptr) }.to_str().expect("valid UTF-8").to_string();
+        tockslip_free_string(ptr);
+        assert!(out.len() <= filename::MAX_FILENAME_UTF8_BYTES);
+        assert!(out.ends_with("_conflict_09_05_03.md"));
     }
 }

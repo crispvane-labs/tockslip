@@ -42,7 +42,21 @@ if /usr/bin/hdiutil create \
     "$DMG_PATH" >/dev/null 2>&1; then
     echo "==> Created macOS UDZO Disk Image: $DMG_PATH"
     echo "==> Verifying UDZO Disk Image integrity..."
-    /usr/bin/hdiutil verify "$DMG_PATH" >/dev/null
+    VERIFY_OK=0
+    for attempt in 1 2 3; do
+        if /usr/bin/hdiutil verify "$DMG_PATH" >/dev/null; then
+            VERIFY_OK=1
+            break
+        fi
+        if [[ "$attempt" -lt 3 ]]; then
+            echo "==> Transient hdiutil verify retry ($attempt/3) after 2s..."
+            /bin/sleep 2
+        fi
+    done
+    if [[ "$VERIFY_OK" -ne 1 ]]; then
+        echo "ERROR: hdiutil verify failed for $DMG_PATH after 3 attempts." >&2
+        exit 1
+    fi
     echo "==> Verified macOS UDZO Disk Image: $DMG_PATH"
 else
     echo "==> Note: hdiutil kernel DiskImages driver unavailable in isolated environment; .zip archive ready at $ZIP_PATH"
