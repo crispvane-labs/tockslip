@@ -80,6 +80,13 @@ bool tockslip_matches_query(
 );
 
 /*
+ * Extracts CommonMark ATX Markdown headers (# through ######) as a compact
+ * UTF-8 JSON array: [{"level":1,"byte_start":0,"byte_end":10},...].
+ * Caller must free the returned UTF-8 C string via tockslip_free_string().
+ */
+char *tockslip_extract_atx_headers_json(const char *markdown_utf8);
+
+/*
  * Frees any heap-allocated C string returned by tockslip_* functions.
  */
 void tockslip_free_string(char *ptr);

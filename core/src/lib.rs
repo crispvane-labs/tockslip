@@ -105,6 +105,24 @@ pub extern "C" fn tockslip_matches_query(
 }
 
 #[no_mangle]
+pub extern "C" fn tockslip_extract_atx_headers_json(markdown_utf8: *const c_char) -> *mut c_char {
+    let md = cstr_to_str(markdown_utf8);
+    let headers = lexer::extract_atx_headers(md);
+    let mut json = String::from("[");
+    for (idx, h) in headers.iter().enumerate() {
+        if idx > 0 {
+            json.push(',');
+        }
+        json.push_str(&format!(
+            "{{\"level\":{},\"byte_start\":{},\"byte_end\":{}}}",
+            h.level, h.byte_start, h.byte_end
+        ));
+    }
+    json.push(']');
+    string_to_c_char(json)
+}
+
+#[no_mangle]
 pub extern "C" fn tockslip_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         // SAFETY: Pointer was allocated via `CString::into_raw` in this library.
@@ -257,5 +275,18 @@ mod tests {
         tockslip_free_string(ptr);
         assert!(out.len() <= filename::MAX_FILENAME_UTF8_BYTES);
         assert!(out.ends_with("_conflict_09_05_03.md"));
+    }
+
+    #[test]
+    fn test_c_abi_extract_atx_headers_json() {
+        let md = CString::new("# Heading One\nPlain line\n## Heading Two").expect("valid CString");
+        let ptr = tockslip_extract_atx_headers_json(md.as_ptr());
+        assert!(!ptr.is_null());
+        let out = unsafe { CStr::from_ptr(ptr) }.to_str().expect("valid UTF-8").to_string();
+        tockslip_free_string(ptr);
+        assert_eq!(
+            out,
+            "[{\"level\":1,\"byte_start\":0,\"byte_end\":13},{\"level\":2,\"byte_start\":25,\"byte_end\":39}]"
+        );
     }
 }
