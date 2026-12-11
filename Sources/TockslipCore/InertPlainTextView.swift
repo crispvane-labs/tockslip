@@ -44,6 +44,7 @@ public final class InertPlainTextView: NSTextView {
     public func configureHardenedDefaults() {
         isRichText = false
         importsGraphics = false
+        allowsImageEditing = false
         isEditable = true
         isSelectable = true
         allowsUndo = true
@@ -55,13 +56,16 @@ public final class InertPlainTextView: NSTextView {
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainer?.widthTracksTextView = true
 
-        // Gate 5 & 15: Disable all automatic link, data, quote, dash, and smart-insert mutations.
+        // Gate 5 & 15: Disable all automatic link, data, quote, dash, emoticon/text replacement,
+        // spellcheck, grammar, and smart-insert mutations so everything remains pure plain text.
         isAutomaticLinkDetectionEnabled = false
         isAutomaticDataDetectionEnabled = false
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
         isAutomaticTextCompletionEnabled = false
         smartInsertDeleteEnabled = false
 
@@ -174,14 +178,54 @@ public final class InertPlainTextView: NSTextView {
 
     public func pastePlainUTF8FromPasteboard(_ pasteboard: NSPasteboard) {
         guard let raw = pasteboard.string(forType: .string) else { return }
-        // Normalize CRLF -> LF literal plain text without any link attributes.
-        let literal = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        // Normalize CRLF -> LF literal plain text with zero link attributes and zero visual emoticons.
+        let literal = TockslipCoreEngine.sanitizePlainTextNoVisualEmoticons(raw)
         let range = selectedRange()
         if shouldChangeText(in: range, replacementString: literal) {
             replaceCharacters(in: range, with: literal)
             didChangeText()
             applyTwoPrimitiveStyling()
         }
+    }
+
+    /// Blocks visual color-emoji / graphical emoticon insertion via keyboard, dictation,
+    /// or external pickers while preserving literal ASCII emoticons (`:)`, `:-)`), CJK, and Markdown.
+    public override func insertText(_ string: Any, replacementRange: NSRange) {
+        let raw: String
+        if let str = string as? String {
+            raw = str
+        } else if let attr = string as? NSAttributedString {
+            raw = attr.string
+        } else {
+            return
+        }
+        let sanitized = TockslipCoreEngine.sanitizePlainTextNoVisualEmoticons(raw)
+        guard !sanitized.isEmpty else { return }
+        super.insertText(sanitized, replacementRange: replacementRange)
+    }
+
+    public override func toggleAutomaticTextReplacement(_ sender: Any?) {
+        isAutomaticTextReplacementEnabled = false
+    }
+
+    public override func toggleAutomaticQuoteSubstitution(_ sender: Any?) {
+        isAutomaticQuoteSubstitutionEnabled = false
+    }
+
+    public override func toggleAutomaticDashSubstitution(_ sender: Any?) {
+        isAutomaticDashSubstitutionEnabled = false
+    }
+
+    public override func toggleAutomaticLinkDetection(_ sender: Any?) {
+        isAutomaticLinkDetectionEnabled = false
+    }
+
+    public override func toggleAutomaticDataDetection(_ sender: Any?) {
+        isAutomaticDataDetectionEnabled = false
+    }
+
+    @objc public func orderFrontCharacterPalette(_ sender: Any?) {
+        // Intentionally inert: Tockslip never opens the visual Emoji & Symbols picker.
     }
 
     /// Gate 13: Block clicking any link even if an external accessibility tool queries `clicked(onLink:at:)`.
@@ -214,7 +258,13 @@ public final class InertPlainTextView: NSTextView {
             "openURL:",
             "_openURL:",
             "_openLink:",
-            "searchWithGoogle:"
+            "searchWithGoogle:",
+            "orderFrontCharacterPalette:",
+            "toggleAutomaticTextReplacement:",
+            "toggleAutomaticQuoteSubstitution:",
+            "toggleAutomaticDashSubstitution:",
+            "toggleAutomaticLinkDetection:",
+            "toggleAutomaticDataDetection:"
         ]
 
         for item in sourceMenu.items {
@@ -224,7 +274,11 @@ public final class InertPlainTextView: NSTextView {
                 || titleLower.contains("open link")
                 || titleLower.contains("open url")
                 || titleLower.contains("add link")
-                || titleLower.contains("make link") {
+                || titleLower.contains("make link")
+                || titleLower.contains("substitutions")
+                || titleLower.contains("emoji")
+                || titleLower.contains("character palette")
+                || titleLower.contains("writing tools") {
                 continue
             }
             if let copy = item.copy() as? NSMenuItem {
@@ -235,7 +289,7 @@ public final class InertPlainTextView: NSTextView {
     }
 
     /// Gate 5: Applies strictly the 2 ratified visual primitives (SF Mono Plain Text + ATX Headers H1..H6)
-    /// while proactively removing `.link` attributes across the entire text storage.
+    /// while proactively removing `.link`, `.underlineStyle`, and `.attachment` attributes.
     public func applyTwoPrimitiveStyling() {
         guard let storage = textStorage else { return }
         let fullText = string
@@ -246,6 +300,7 @@ public final class InertPlainTextView: NSTextView {
         storage.beginEditing()
         storage.removeAttribute(.link, range: fullRange)
         storage.removeAttribute(.underlineStyle, range: fullRange)
+        storage.removeAttribute(.attachment, range: fullRange)
         storage.setAttributes(
             [
                 .font: bodyFont,

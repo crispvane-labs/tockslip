@@ -200,7 +200,7 @@ public enum HelpCatalog {
             "Native SF Mono (1.6x line height with PingFang CJK fallback) renders strictly Plain UTF-8 Text and ATX Markdown Headers (# through ######)—with zero word/character/note counters, zero tag sidebars, and zero floating popups.",
             "",
             "### Kernel Air-Gapped & Anti-Phishing Sanctuary",
-            "Both outbound and inbound macOS App Sandbox network entitlements (com.apple.security.network.client and .server) are omitted. Auto-linkification, DataDetectors, smart quotes/dashes, and auto-completion are disabled; Cmd + V forces pure UTF-8 plain text; right-click menus scrub 'Open Link' and 'Open URL' actions.",
+            "Both outbound and inbound macOS App Sandbox network entitlements (com.apple.security.network.client and .server) are omitted. Auto-linkification, DataDetectors, smart quotes/dashes, text replacement, visual emoji/emoticon conversion, and auto-completion are disabled; Cmd + V forces pure UTF-8 plain text (preserving literal ASCII emoticons like ':)' without converting to visual emoticons); right-click menus scrub 'Open Link', 'Open URL', 'Substitutions', and 'Emoji & Symbols' actions.",
             "",
             "## 4. Google Core Boolean Master Search & CommonMark Plain Tags",
             "",

@@ -586,6 +586,50 @@ public enum TockslipCoreEngine {
         )
         #endif
     }
+
+    /// Sanitizes incoming text so visual color-emoji / graphical emoticon conversions
+    /// and inline object attachments (`\u{FFFC}`) are never accepted into plain-text notes.
+    /// Preserves literal ASCII emoticons (`:)`, `:-)`, `<3`), digits (`0-9`), `#tags`,
+    /// ATX headers, accented Latin, and CJK/Mandarin intact.
+    public static func sanitizePlainTextNoVisualEmoticons(_ raw: String) -> String {
+        let normalizedNewlines = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        var result = String()
+        result.reserveCapacity(normalizedNewlines.count)
+
+        for ch in normalizedNewlines {
+            let scalars = ch.unicodeScalars
+            // Drop any graphical color-emoji cluster (e.g. 😀, 🔥, 👍, flags, keycap sequences)
+            // and any object-replacement attachment placeholder (U+FFFC).
+            let hasVisualEmojiCluster = scalars.contains { scalar in
+                let v = scalar.value
+                if v == 0xFFFC || v == 0x20E3 {
+                    return true
+                }
+                // Skin-tone modifiers & Regional Indicator flag pairs
+                if (0x1F3FB...0x1F3FF).contains(v) || (0x1F1E6...0x1F1FF).contains(v) {
+                    return true
+                }
+                return scalar.properties.isEmojiPresentation
+            }
+            if hasVisualEmojiCluster {
+                continue
+            }
+
+            // Strip Variation Selector-16 (U+FE0F) so text-capable Unicode symbols
+            // (e.g. ❤, ☺, ★, ✓) never convert into graphical Apple Color Emoji bitmaps.
+            var filteredScalars = String.UnicodeScalarView()
+            for scalar in scalars where scalar.value != 0xFE0F {
+                filteredScalars.append(scalar)
+            }
+            if !filteredScalars.isEmpty {
+                result.append(String(filteredScalars))
+            }
+        }
+        return result
+    }
 }
 
 // MARK: - Recursive-Descent Google Boolean AST Evaluator

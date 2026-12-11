@@ -55,6 +55,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     private let searchCounter = SearchGenerationCounter()
 
     static func main() {
+        // Prevent macOS AppKit from auto-injecting "Emoji & Symbols" into the Edit menu.
+        UserDefaults.standard.set(true, forKey: "NSDisabledCharacterPaletteMenuItem")
         let app = NSApplication.shared
         let delegate = TockslipApplicationDelegate()
         app.delegate = delegate

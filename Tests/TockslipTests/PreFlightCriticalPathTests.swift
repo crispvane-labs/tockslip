@@ -103,4 +103,39 @@ final class PreFlightCriticalPathTests: XCTestCase {
         let completed = controller.listNotes(matchingQuery: "alpha") { false }
         XCTAssertEqual(completed.count, 1)
     }
+
+    @MainActor
+    func testPlainTextBlocksVisualEmoticonConversionWhilePreservingASCIIAndCJK() {
+        // ASCII emoticons, digits, Markdown headers, tags, accented Latin, and Mandarin CJK stay intact
+        let literalInput = "# Note 1 :) :-) :D <3\n#koha #book-notes C# 0123456789* café 圖書館編目筆記"
+        XCTAssertEqual(TockslipCoreEngine.sanitizePlainTextNoVisualEmoticons(literalInput), literalInput)
+
+        // Graphical color-emoji pictographs, VS16 emoji-presentation selector, and attachment U+FFFC are stripped
+        let mixed = "Hello 😀🔥👍 world ❤️ :) \u{FFFC}ok"
+        let cleaned = TockslipCoreEngine.sanitizePlainTextNoVisualEmoticons(mixed)
+        XCTAssertFalse(cleaned.contains("😀"))
+        XCTAssertFalse(cleaned.contains("🔥"))
+        XCTAssertFalse(cleaned.contains("👍"))
+        XCTAssertFalse(cleaned.unicodeScalars.contains { $0.value == 0xFE0F || $0.value == 0xFFFC })
+        XCTAssertTrue(cleaned.contains(":)"))
+        XCTAssertTrue(cleaned.contains("❤"))
+        XCTAssertTrue(cleaned.contains("ok"))
+
+        let editor = InertPlainTextView()
+        XCTAssertFalse(editor.isAutomaticTextReplacementEnabled)
+        XCTAssertFalse(editor.importsGraphics)
+        XCTAssertFalse(editor.allowsImageEditing)
+        editor.toggleAutomaticTextReplacement(nil)
+        XCTAssertFalse(editor.isAutomaticTextReplacementEnabled)
+
+        editor.insertText("Keep :) literal 😀", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(editor.string, "Keep :) literal ")
+
+        let rawMenu = NSMenu(title: "Context")
+        rawMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")
+        rawMenu.addItem(withTitle: "Substitutions", action: nil, keyEquivalent: "")
+        rawMenu.addItem(withTitle: "Emoji & Symbols", action: #selector(InertPlainTextView.orderFrontCharacterPalette(_:)), keyEquivalent: "")
+        let scrubbed = InertPlainTextView.scrubbedContextMenu(from: rawMenu)
+        XCTAssertEqual(scrubbed.items.map(\.title), ["Copy"])
+    }
 }
