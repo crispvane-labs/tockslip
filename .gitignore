@@ -6,6 +6,8 @@ Thumbs.db
 .vscode/
 
 # Secrets, Credentials & Store Attribution Overrides
+local.properties
+.host-jni/
 .env
 .env.*
 !.env.example

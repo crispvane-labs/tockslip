@@ -40,8 +40,8 @@ android {
         applicationId = "org.crispvane.tockslip"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -100,8 +100,43 @@ android {
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "DebugProbesKt.bin"
+            excludes += "/DebugProbesKt.bin"
+            excludes += "kotlin-tooling-metadata.json"
+            excludes += "/kotlin-tooling-metadata.json"
         }
     }
+
+    testOptions {
+        unitTests {
+            all { test ->
+                val hostJniDir = rootProject.file(".host-jni")
+                if (hostJniDir.isDirectory) {
+                    test.systemProperty("java.library.path", hostJniDir.absolutePath)
+                }
+            }
+        }
+    }
+}
+
+val verifyJniLibs by tasks.registering {
+    val requiredLibs = listOf("arm64-v8a", "x86_64").map { abi ->
+        layout.projectDirectory.file("src/main/jniLibs/$abi/libtockslip_jni.so").asFile
+    }
+    doLast {
+        val missing = requiredLibs.filterNot { it.isFile && it.length() > 0L }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Missing 16 KB JNI libraries: " +
+                    missing.joinToString { "${it.parentFile.name}/${it.name}" } +
+                    ". Run android/scripts/build_rust_jni.sh first.",
+            )
+        }
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(verifyJniLibs)
 }
 
 dependencies {
@@ -114,7 +149,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.7")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     implementation("androidx.compose.ui:ui")
@@ -124,6 +159,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

@@ -145,6 +145,9 @@ Java_org_crispvane_tockslip_core_TockslipNativeBridge_nativeSha256HexBytes(
     }
     jsize len = (*env)->GetArrayLength(env, data);
     jbyte *bytes = (*env)->GetByteArrayElements(env, data, NULL);
+    if (bytes == NULL) {
+        return NULL;
+    }
     char *out = tockslip_sha256_hex((const uint8_t *)bytes, len > 0 ? (size_t)len : 0U);
     (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
     return cstr_to_jbytearray_and_free(env, out);

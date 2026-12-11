@@ -15,11 +15,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,10 +44,6 @@ data class HelpOperatorEntry(
     val example: String,
 )
 
-/**
- * Permanent Offline Master Search Operators Catalog (mirrors macOS v0.1.0 Help menu;
- * zero user search-history logging on disk).
- */
 val TockslipOfflineHelpCatalog: List<HelpOperatorEntry> = listOf(
     HelpOperatorEntry("Core Boolean", "term1 term2 / AND", "Matches notes containing all terms", "koha z3950"),
     HelpOperatorEntry("Core Boolean", "term1 OR term2 (|)", "Matches notes containing either term", "koha OR alma"),
@@ -119,6 +116,7 @@ fun MasterSearchSheetContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OfflineHelpSheetContent() {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -127,7 +125,7 @@ fun OfflineHelpSheetContent() {
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        TabRow(selectedTabIndex = selectedTab) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
@@ -200,7 +198,7 @@ private fun OfflinePrivacyPolicyContent() {
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Effective Date: 2026-12-11 • Publisher: Tockslip Contributors • License: Apache-2.0",
+            text = "Version: 0.2.0 • Effective Date: 2026-12-11 • Publisher: Tockslip Contributors • License: Apache-2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -241,7 +239,7 @@ fun SnapshotRecoverySheetContent(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Stored strictly on-device in no-backup app storage. Tap a snapshot to restore its plain text into the editor.",
+            text = "Stored strictly on-device in no-backup app storage. Tap a snapshot to restore its plain text as a new slip.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -67,15 +67,18 @@ jobs:
           ANDROID_NDK_HOME: "${{ env.ANDROID_SDK_ROOT }}/ndk/28.2.13676358"
         run: ./android/scripts/build_rust_jni.sh
 
+      - name: Build host JNI library for JVM unit & stress tests
+        run: ./android/scripts/build_host_jni_for_tests.sh
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
 
-      - name: Build Android Debug APK, Release AAB (R8) & Run Unit Tests
-        run: gradle --project-dir android testDebugUnitTest assembleDebug bundleRelease
+      - name: Run Unit & Stress Tests, Lint, Debug APK & Release AAB (R8)
+        run: gradle --project-dir android testDebugUnitTest lintDebug assembleDebug bundleRelease
 
-      - name: Verify Merged Manifest Air-Gap & Google Play Policy Gates
+      - name: Verify Merged Manifest Air-Gap, Packaging Exclusions & Play Policy Gates
         run: |
           MERGED_MANIFEST="android/app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
           test -f "${MERGED_MANIFEST}"
@@ -107,16 +110,19 @@ jobs:
             exit 1
           fi
 
-          # Verify uncompressed 16 KB JNI storage inside AAB & inspect DEX footprint
           python3 - <<'PY'
           import zipfile, sys
           with zipfile.ZipFile("android/app/build/outputs/bundle/release/app-release.aab") as zf:
+              names = zf.namelist()
               dex_total = sum(i.file_size for i in zf.infolist() if i.filename.endswith(".dex"))
               so_entries = [i for i in zf.infolist() if i.filename.endswith("libtockslip_jni.so")]
               print(f"AAB DEX uncompressed total: {dex_total} bytes")
               print(f"AAB JNI .so entries: {[i.filename for i in so_entries]}")
               if len(so_entries) < 2:
                   sys.exit("ERROR: Expected arm64-v8a and x86_64 libtockslip_jni.so inside AAB!")
+              for banned in ("DebugProbesKt.bin", "kotlin-tooling-metadata.json"):
+                  if any(n.endswith(banned) for n in names):
+                      sys.exit(f"ERROR: Debug metadata {banned} leaked into release AAB!")
           PY
 
           USER_PATH_TOKEN="/""Users/"
@@ -124,9 +130,9 @@ jobs:
             echo "ERROR: Local user-home path leaked in compiled arm64-v8a native library!"
             exit 1
           fi
-          echo "OK: Zero-network manifest, 16 KB ELF, AAB size cap, and Zero-PII binary checks passed."
+          echo "OK: Zero-network manifest, 16 KB ELF, packaging exclusions, AAB size cap, and Zero-PII binary checks passed."
 
-      - name: Upload Unsigned CI Artifacts (Debug APK & Release AAB)
+      - name: Upload Unsigned CI Artifacts (Debug APK & Release AAB v0.2.0)
         uses: actions/upload-artifact@v4
         with:
           name: tockslip-android-ci-builds

@@ -1,13 +1,13 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 3,
+  "version": 4,
   "metadata": {
-    "timestamp": "2026-12-11T04:50:06Z",
+    "timestamp": "2026-12-11T09:47:15Z",
     "component": {
       "type": "application",
       "name": "tockslip",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "licenses": [
         {
           "license": {
@@ -15,7 +15,7 @@
           }
         }
       ],
-      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS and Android powered by a zero-dependency portable Rust core."
+      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS (v0.1.0) and Android (v0.2.0) powered by a zero-dependency portable Rust core."
     }
   },
   "components": [
@@ -50,8 +50,8 @@
     {
       "type": "application",
       "name": "TockslipAndroid",
-      "version": "0.1.0",
-      "purl": "pkg:maven/org.crispvane/tockslip@0.1.0",
+      "version": "0.2.0",
+      "purl": "pkg:maven/org.crispvane/tockslip@0.2.0",
       "licenses": [
         {
           "license": {
@@ -59,7 +59,7 @@
           }
         }
       ],
-      "description": "Native Android Jetpack Compose Material 3 shell targeting Pixel 11 Pro XL (API 36+, 16 KB ELF aligned JNI bridge, zero INTERNET or MANAGE_EXTERNAL_STORAGE permissions, hybrid private vault + SAF)."
+      "description": "Native Android Jetpack Compose Material 3 shell v0.2.0 (versionCode 2) targeting Pixel 11 Pro XL (API 36+, 16 KB ELF aligned JNI bridge, zero INTERNET or MANAGE_EXTERNAL_STORAGE permissions, SafGateway + buffer-bound SlipEditorSession)."
     },
     {
       "type": "library",
@@ -77,9 +77,9 @@
     },
     {
       "type": "library",
-      "name": "androidx.documentfile:documentfile",
-      "version": "1.0.1",
-      "purl": "pkg:maven/androidx.documentfile/documentfile@1.0.1",
+      "name": "androidx.lifecycle:lifecycle-viewmodel-savedstate",
+      "version": "2.8.7",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-savedstate@2.8.7",
       "licenses": [
         {
           "license": {
@@ -87,7 +87,7 @@
           }
         }
       ],
-      "description": "AndroidX Storage Access Framework (SAF) DocumentFile wrapper for opt-in external folder vaults."
+      "description": "AndroidX Lifecycle ViewModel SavedStateHandle for active slip ID restoration across configuration changes and process recreation."
     },
     {
       "type": "library",
@@ -112,11 +112,11 @@
       ]
     },
     {
-      "ref": "pkg:maven/org.crispvane/tockslip@0.1.0",
+      "ref": "pkg:maven/org.crispvane/tockslip@0.2.0",
       "dependsOn": [
         "pkg:cargo/tockslip-core@0.1.0",
         "pkg:maven/androidx.compose/compose-bom@2025.12.00",
-        "pkg:maven/androidx.documentfile/documentfile@1.0.1",
+        "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-savedstate@2.8.7",
         "pkg:maven/androidx.profileinstaller/profileinstaller@1.4.1"
       ]
     },

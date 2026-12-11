@@ -3,12 +3,15 @@
 
 package org.crispvane.tockslip
 
+import android.app.Application
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
@@ -29,7 +33,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -47,12 +50,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,267 +65,110 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import org.crispvane.tockslip.core.TockslipNativeBridge
-import org.crispvane.tockslip.storage.DeleteOutcome
-import org.crispvane.tockslip.storage.SaveOutcome
-import org.crispvane.tockslip.storage.SlipRecord
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import org.crispvane.tockslip.session.SlipEditorSession
 import org.crispvane.tockslip.storage.SnapshotEntry
-import org.crispvane.tockslip.storage.VaultRepository
 import org.crispvane.tockslip.ui.InertMarkdownEditor
 import org.crispvane.tockslip.ui.MasterSearchSheetContent
 import org.crispvane.tockslip.ui.OfflineHelpSheetContent
 import org.crispvane.tockslip.ui.SnapshotRecoverySheetContent
 import org.crispvane.tockslip.ui.TockslipTheme
-import org.crispvane.tockslip.ui.insertPlainTextAtSelection
 import org.crispvane.tockslip.ui.readClipboardAsPlainUtf8
 
 class MainActivity : ComponentActivity() {
+    private val viewModel: TockslipViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) as Application
+                TockslipViewModel(app, createSavedStateHandle())
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = VaultRepository(applicationContext)
         setContent {
             TockslipTheme {
-                TockslipRootScreen(repository = repository)
+                TockslipRootScreen(
+                    session = viewModel.session,
+                    currentSafTreeUri = {
+                        viewModel.repository.getSafTreeUriString()?.let { runCatching { it.toUri() }.getOrNull() }
+                    },
+                    onSafFolderSelected = viewModel::onSafFolderSelected,
+                )
             }
         }
+    }
+
+    private companion object {
+        val APPLICATION_KEY: CreationExtras.Key<Application> =
+            ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TockslipRootScreen(repository: VaultRepository) {
+internal fun TockslipRootScreen(
+    session: SlipEditorSession,
+    currentSafTreeUri: () -> Uri?,
+    onSafFolderSelected: (Uri) -> Unit,
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val activeSlip = session.activeSlip
+    val editorValue = session.editorValue
+    val safActive = session.safActive
+    val notSavedBanner = session.banner
 
-    var slips by remember { mutableStateOf<List<SlipRecord>>(emptyList()) }
-    var snapshots by remember { mutableStateOf<List<SnapshotEntry>>(emptyList()) }
-    var activeSlip by remember { mutableStateOf<SlipRecord?>(null) }
-    var editorValue by remember { mutableStateOf(TextFieldValue("", TextRange.Zero)) }
-    var focusTrigger by remember { mutableIntStateOf(0) }
-    var autoSlugPendingForSlipId by remember { mutableStateOf<String?>(null) }
-    var notSavedBanner by remember { mutableStateOf<String?>(null) }
-    val saveMutex = remember { Mutex() }
-    val latestEditorTextRef = remember { mutableStateOf("") }
-    val activeSlipRef = remember { mutableStateOf<SlipRecord?>(null) }
-
-    LaunchedEffect(editorValue.text) {
-        latestEditorTextRef.value = editorValue.text
-    }
-    LaunchedEffect(activeSlip) {
-        activeSlipRef.value = activeSlip
-    }
-
-    var showSearchSheet by remember { mutableStateOf(false) }
-    var showHelpSheet by remember { mutableStateOf(false) }
-    var showSnapshotsSheet by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
+    var showSearchSheet by rememberSaveable { mutableStateOf(false) }
+    var showHelpSheet by rememberSaveable { mutableStateOf(false) }
+    var showSnapshotsSheet by rememberSaveable { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var renameDraft by remember { mutableStateOf("") }
+    var renameDraft by rememberSaveable { mutableStateOf("") }
 
-    var showInNoteFindBar by remember { mutableStateOf(false) }
-    var inNoteFindQuery by remember { mutableStateOf("") }
+    var showInNoteFindBar by rememberSaveable { mutableStateOf(false) }
+    var inNoteFindQuery by rememberSaveable { mutableStateOf("") }
 
-    var searchQuery by remember { mutableStateOf("") }
-    var safActive by remember { mutableStateOf(repository.getSafTreeUri() != null) }
-
-    fun upsertSlipInMemory(updated: SlipRecord, previousId: String? = null) {
-        val filtered = slips.filterNot { it.id == updated.id || (previousId != null && it.id == previousId) }
-        slips = listOf(updated) + filtered
-    }
-
-    fun removeSlipInMemory(targetId: String) {
-        slips = slips.filterNot { it.id == targetId }
-    }
-
-    fun startNewBlankSlip() {
-        activeSlip = null
-        activeSlipRef.value = null
-        autoSlugPendingForSlipId = null
-        editorValue = TextFieldValue("", TextRange.Zero)
-        latestEditorTextRef.value = ""
-        notSavedBanner = null
-        focusTrigger += 1
-    }
+    fun startNewBlankSlip() = session.startNewBlankSlip()
 
     fun openSnapshotsSheet() {
-        scope.launch {
-            snapshots = repository.listSnapshots()
-            showSnapshotsSheet = true
-        }
+        session.loadSnapshots()
+        showSnapshotsSheet = true
     }
 
     fun openRenameDialog() {
-        val current = activeSlip ?: return
-        renameDraft = current.relativeFilename.substringAfterLast("/").removeSuffix(".md")
+        if (session.activeSlip == null) return
+        renameDraft = session.renameDraftForActiveSlip()
         showRenameDialog = true
     }
 
     fun pastePlainFromClipboard() {
-        val plain = readClipboardAsPlainUtf8(context) ?: return
-        editorValue = insertPlainTextAtSelection(editorValue, plain)
+        val plain = runCatching { readClipboardAsPlainUtf8(context) }.getOrNull() ?: return
+        session.pastePlainText(plain)
     }
 
     val safLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
-        if (uri != null) {
-            repository.persistSafTreeUri(uri)
-            safActive = true
-            scope.launch {
-                slips = repository.listSlips()
-            }
-        }
+        if (uri != null) onSafFolderSelected(uri)
     }
 
-    LaunchedEffect(Unit) {
-        slips = repository.listSlips()
-        focusTrigger += 1
-    }
-
-    // Adopt clean external cloud-sync edits on app resume without rewriting disk.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        scope.launch {
-            slips = repository.listSlips()
-            val current = activeSlip
-            if (current != null && editorValue.text == current.content) {
-                val updated = repository.reloadSlipIfExternallyChanged(current)
-                if (updated != null) {
-                    activeSlip = updated
-                    editorValue = TextFieldValue(updated.content, TextRange(updated.content.length))
-                }
-            }
-        }
-    }
-
-    // Debounced trigger that dispatches into a non-cancelling Mutex save coordinator so
-    // an in-flight Google Drive SAF createFile() is never cancelled or duplicated on fast typing.
-    LaunchedEffect(editorValue.text) {
-        val bodySnapshot = editorValue.text
-        if (bodySnapshot.isEmpty() && activeSlipRef.value == null) return@LaunchedEffect
-        delay(if (safActive) 1200L else 600L)
-        scope.launch {
-            saveMutex.withLock {
-                val currentSlip = activeSlipRef.value
-                val latestBody = latestEditorTextRef.value
-                if (latestBody.isEmpty() && currentSlip == null) return@withLock
-                if (currentSlip != null && currentSlip.content == latestBody) return@withLock
-                val wasNew = currentSlip == null
-                val outcome = repository.createOrSaveSlip(
-                    existing = currentSlip,
-                    newBodyUtf8 = latestBody,
-                    existingFilenames = slips.map { it.relativeFilename },
-                )
-                when (outcome) {
-                    is SaveOutcome.Saved -> {
-                        val prevId = currentSlip?.id
-                        activeSlipRef.value = outcome.slip
-                        activeSlip = outcome.slip
-                        if (wasNew) {
-                            autoSlugPendingForSlipId = outcome.slip.id
-                        }
-                        notSavedBanner = null
-                        upsertSlipInMemory(outcome.slip, previousId = prevId)
-                    }
-                    is SaveOutcome.ConflictForked -> {
-                        activeSlipRef.value = outcome.forkedSlip
-                        activeSlip = outcome.forkedSlip
-                        autoSlugPendingForSlipId = null
-                        notSavedBanner = "External sync change detected. Saved conflict fork: ${outcome.forkedSlip.relativeFilename}"
-                        upsertSlipInMemory(outcome.forkedSlip)
-                    }
-                    is SaveOutcome.FailedNotSaved -> {
-                        if (outcome.emergencyBackupPath.isNotEmpty()) {
-                            notSavedBanner = "NOT SAVED: ${outcome.reason} (Emergency backup: ${outcome.emergencyBackupPath})"
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // One-time 1.5 s session auto-slug refinement strictly bounded to <= 98 UTF-8 bytes by Rust core.
-    LaunchedEffect(editorValue.text, autoSlugPendingForSlipId) {
-        val pendingId = autoSlugPendingForSlipId ?: return@LaunchedEffect
-        val line1 = editorValue.text.lineSequence().firstOrNull().orEmpty()
-        if (line1.isBlank()) return@LaunchedEffect
-        delay(1500)
-        scope.launch {
-            saveMutex.withLock {
-                val current = activeSlipRef.value ?: return@withLock
-                if (autoSlugPendingForSlipId != current.id || pendingId != current.id) return@withLock
-                val currentBase = current.relativeFilename.substringAfterLast("/")
-                val parsed = parseTimestampAndSeqComponents(currentBase) ?: return@withLock
-                val latestLine1 = latestEditorTextRef.value.lineSequence().firstOrNull().orEmpty()
-                if (latestLine1.isBlank()) return@withLock
-                val refinedName = TockslipNativeBridge.nativeFormatFilename(
-                    year = parsed.year,
-                    month = parsed.month,
-                    day = parsed.day,
-                    hour24 = parsed.hour24,
-                    minute = parsed.minute,
-                    second = parsed.second,
-                    sequenceNum = parsed.sequence,
-                    rawLine1 = latestLine1,
-                )
-                if (refinedName.isBlank() || refinedName == currentBase) {
-                    autoSlugPendingForSlipId = null
-                    return@withLock
-                }
-                val renamed = repository.renameSlip(current, refinedName)
-                if (renamed != null) {
-                    val prevId = current.id
-                    activeSlipRef.value = renamed
-                    activeSlip = renamed
-                    autoSlugPendingForSlipId = null
-                    upsertSlipInMemory(renamed, previousId = prevId)
-                }
-            }
-        }
-    }
-
-    // 5-minute rolling local recovery snapshot.
-    LaunchedEffect(activeSlip?.id) {
-        while (true) {
-            delay(5 * 60 * 1000L)
-            if (editorValue.text.isNotEmpty()) {
-                repository.writeRollingSnapshot(
-                    filename = activeSlip?.relativeFilename ?: "draft.md",
-                    content = editorValue.text,
-                )
-            }
-        }
-    }
-
-    val filteredSlips = remember(slips, searchQuery) {
-        if (searchQuery.isBlank()) {
-            slips
-        } else {
-            slips.filter { slip ->
-                runCatching {
-                    TockslipNativeBridge.nativeMatchesQuery(
-                        query = searchQuery,
-                        relativeFilename = slip.relativeFilename,
-                        dateYmdInt = slip.dateYmdInt,
-                        bodyUtf8 = slip.content,
-                    )
-                }.getOrDefault(false)
-            }
-        }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { session.refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.flush() }
 
     val inNoteMatchCount = remember(editorValue.text, inNoteFindQuery) {
         if (inNoteFindQuery.isEmpty()) 0 else countLiteralOccurrences(editorValue.text, inNoteFindQuery)
@@ -357,7 +201,6 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                             openRenameDialog()
                             true
                         }
-                        // Use Ctrl+Shift+Backspace so standard Ctrl+Backspace deletes the previous word.
                         event.key == Key.Backspace && event.isShiftPressed && activeSlip != null -> {
                             showDeleteConfirm = true
                             true
@@ -399,7 +242,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         modifier = Modifier.padding(end = 4.dp),
                     )
                     Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("overflow-menu-button"),
+                        ) {
                             Icon(
                                 Icons.Default.MoreVert,
                                 contentDescription = "More options and settings",
@@ -446,7 +292,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                                 leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
-                                    safLauncher.launch(repository.getSafTreeUri())
+                                    runCatching { safLauncher.launch(currentSafTreeUri()) }
                                 },
                             )
                             DropdownMenuItem(
@@ -469,7 +315,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                             )
                             DropdownMenuItem(
                                 text = { Text("Offline Help & Privacy Policy") },
-                                leadingIcon = { Icon(Icons.Default.HelpOutline, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
                                     showHelpSheet = true
@@ -510,10 +356,12 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                     Surface(
                         color = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClickLabel = "Dismiss message") { session.dismissBanner() },
                     ) {
                         Text(
-                            text = notSavedBanner.orEmpty(),
+                            text = notSavedBanner,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -537,7 +385,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { startNewBlankSlip() }) {
+                    IconButton(
+                        onClick = { startNewBlankSlip() },
+                        modifier = Modifier.testTag("new-slip-button"),
+                    ) {
                         Icon(Icons.Default.Add, contentDescription = "Create new note")
                     }
                 }
@@ -546,8 +397,9 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     ) { innerPadding ->
         InertMarkdownEditor(
             value = editorValue,
-            onValueChange = { editorValue = it },
-            focusTrigger = focusTrigger,
+            onValueChange = session::onEditorValueChange,
+            focusTrigger = session.focusTrigger,
+            readOnly = session.isReadOnly,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -555,20 +407,11 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     if (showSearchSheet) {
         ModalBottomSheet(onDismissRequest = { showSearchSheet = false }) {
             MasterSearchSheetContent(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                slips = filteredSlips,
+                query = session.searchQuery,
+                onQueryChange = session::onSearchQueryChange,
+                slips = session.searchResults,
                 onSelectSlip = { selected ->
-                    activeSlipRef.value = selected
-                    activeSlip = selected
-                    autoSlugPendingForSlipId = null
-                    latestEditorTextRef.value = selected.content
-                    editorValue = TextFieldValue(selected.content, TextRange(selected.content.length))
-                    notSavedBanner = if (selected.isNonUTF8Legacy) {
-                        "READ-ONLY LEGACY FILE: Non-UTF-8 encoding detected; in-place overwrite disabled."
-                    } else {
-                        null
-                    }
+                    session.openSlip(selected)
                     showSearchSheet = false
                 },
             )
@@ -578,20 +421,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     if (showSnapshotsSheet) {
         ModalBottomSheet(onDismissRequest = { showSnapshotsSheet = false }) {
             SnapshotRecoverySheetContent(
-                snapshots = snapshots,
+                snapshots = session.snapshots,
                 onRestoreSnapshot = { entry: SnapshotEntry ->
-                    scope.launch {
-                        val restored = repository.readSnapshot(entry)
-                        if (restored != null) {
-                            activeSlipRef.value = null
-                            activeSlip = null
-                            autoSlugPendingForSlipId = null
-                            latestEditorTextRef.value = restored
-                            editorValue = TextFieldValue(restored, TextRange(restored.length))
-                            notSavedBanner = null
-                        }
-                        showSnapshotsSheet = false
-                    }
+                    session.restoreSnapshot(entry)
+                    showSnapshotsSheet = false
                 },
             )
         }
@@ -604,37 +437,29 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     }
 
     if (showRenameDialog && activeSlip != null) {
-        val target = activeSlip!!
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
             title = { Text("Rename Slip") },
             text = {
-                OutlinedTextField(
-                    value = renameDraft,
-                    onValueChange = { renameDraft = it },
-                    singleLine = true,
-                    placeholder = { Text("7-OS safe filename stem") },
-                )
+                Column {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        singleLine = true,
+                        placeholder = { Text("7-OS safe title slug") },
+                    )
+                    Text(
+                        text = "Date, time, and sequence prefix are preserved automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showRenameDialog = false
-                        val sanitized = TockslipNativeBridge.nativeSanitizeSlug(renameDraft)
-                        if (sanitized.isNotBlank()) {
-                            scope.launch {
-                                saveMutex.withLock {
-                                    val renamed = repository.renameSlip(target, "$sanitized.md")
-                                    if (renamed != null) {
-                                        val prevId = target.id
-                                        activeSlipRef.value = renamed
-                                        activeSlip = renamed
-                                        autoSlugPendingForSlipId = null
-                                        upsertSlipInMemory(renamed, previousId = prevId)
-                                    }
-                                }
-                            }
-                        }
+                        session.renameActiveSlip(renameDraft)
                     },
                 ) {
                     Text("Rename")
@@ -649,30 +474,17 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     }
 
     if (showDeleteConfirm && activeSlip != null) {
-        val target = activeSlip!!
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete Slip Safely?") },
             text = {
-                Text("A recovery snapshot of ${target.relativeFilename} will be saved locally before removing it.")
+                Text("A recovery snapshot of ${activeSlip.relativeFilename} will be saved locally before removing it.")
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showDeleteConfirm = false
-                        scope.launch {
-                            saveMutex.withLock {
-                                when (val res = repository.deleteSlipSafely(target)) {
-                                    is DeleteOutcome.Deleted -> {
-                                        removeSlipInMemory(target.id)
-                                        startNewBlankSlip()
-                                    }
-                                    is DeleteOutcome.Failed -> {
-                                        notSavedBanner = "DELETE FAILED: ${res.reason}"
-                                    }
-                                }
-                            }
-                        }
+                        session.deleteActiveSlip()
                     },
                 ) {
                     Text("Delete Safely")
@@ -685,54 +497,6 @@ private fun TockslipRootScreen(repository: VaultRepository) {
             },
         )
     }
-}
-
-internal data class SlipTimestampComponents(
-    val year: Int,
-    val month: Int,
-    val day: Int,
-    val hour24: Int,
-    val minute: Int,
-    val second: Int,
-    val sequence: Long,
-)
-
-internal fun parseTimestampAndSeqComponents(baseFilename: String): SlipTimestampComponents? {
-    // Matches YYYY_DD_MMM_HH_mm_ss_AM_<N>[_slug].md
-    val stem = baseFilename.removeSuffix(".md")
-    val parts = stem.split("_")
-    if (parts.size < 8) return null
-    val year = parts[0].toIntOrNull() ?: return null
-    val day = parts[1].toIntOrNull() ?: return null
-    val month = when (parts[2].lowercase()) {
-        "jan" -> 1
-        "feb" -> 2
-        "mar" -> 3
-        "apr" -> 4
-        "may" -> 5
-        "jun" -> 6
-        "jul" -> 7
-        "aug" -> 8
-        "sep" -> 9
-        "oct" -> 10
-        "nov" -> 11
-        "dec" -> 12
-        else -> return null
-    }
-    val hour12 = parts[3].toIntOrNull() ?: return null
-    val minute = parts[4].toIntOrNull() ?: return null
-    val second = parts[5].toIntOrNull() ?: return null
-    val ampm = parts[6].uppercase()
-    val hour24 = when {
-        ampm == "AM" && hour12 == 12 -> 0
-        ampm == "AM" && hour12 in 1..11 -> hour12
-        ampm == "PM" && hour12 == 12 -> 12
-        ampm == "PM" && hour12 in 1..11 -> hour12 + 12
-        else -> return null
-    }
-    val seq = parts[7].toLongOrNull() ?: return null
-    if (day !in 1..31 || minute !in 0..59 || second !in 0..59 || seq <= 0L) return null
-    return SlipTimestampComponents(year, month, day, hour24, minute, second, seq)
 }
 
 internal fun countLiteralOccurrences(haystack: String, needle: String): Int {

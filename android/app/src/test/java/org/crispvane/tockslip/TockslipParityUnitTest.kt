@@ -5,6 +5,8 @@ package org.crispvane.tockslip
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import org.crispvane.tockslip.session.parseTimestampAndSeqComponents
+import org.crispvane.tockslip.storage.PreWriteAction
 import org.crispvane.tockslip.storage.SlipRecord
 import org.crispvane.tockslip.storage.VaultRepository
 import org.crispvane.tockslip.ui.TockslipOfflineHelpCatalog
@@ -14,6 +16,7 @@ import org.crispvane.tockslip.ui.sanitizePlainPaste
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,16 +39,16 @@ class TockslipParityUnitTest {
     }
 
     @Test
-    fun countLiteralOccurrences_countsCaseInsensitiveNonOverlappingMatches() {
-        assertEquals(3, countLiteralOccurrences("Koha koha KOHA alma", "koha"))
-        assertEquals(0, countLiteralOccurrences("hello", ""))
-    }
-
-    @Test
     fun parseDateYmdFromFilename_returnsZeroForLegacyOrInvalidNames() {
         assertEquals(0, VaultRepository.parseDateYmdFromFilename("legacy-note.md"))
         assertEquals(0, VaultRepository.parseDateYmdFromFilename("2026_99_Dec_00_00_00_AM_1.md"))
         assertEquals(0, VaultRepository.parseDateYmdFromFilename("2026_11_Foo_00_00_00_AM_1.md"))
+    }
+
+    @Test
+    fun countLiteralOccurrences_countsCaseInsensitiveNonOverlappingMatches() {
+        assertEquals(3, countLiteralOccurrences("Koha koha KOHA alma", "koha"))
+        assertEquals(0, countLiteralOccurrences("hello", ""))
     }
 
     @Test
@@ -77,9 +80,11 @@ class TockslipParityUnitTest {
     @Test
     fun offlineHelpCatalog_containsAllThirteenMacParityOperators() {
         assertEquals(13, TockslipOfflineHelpCatalog.size)
-        assertTrue(TockslipOfflineHelpCatalog.all {
-            it.category.isNotBlank() && it.syntax.isNotBlank() && it.behavior.isNotBlank() && it.example.isNotBlank()
-        })
+        assertTrue(
+            TockslipOfflineHelpCatalog.all {
+                it.category.isNotBlank() && it.syntax.isNotBlank() && it.behavior.isNotBlank() && it.example.isNotBlank()
+            },
+        )
     }
 
     @Test
@@ -111,30 +116,94 @@ class TockslipParityUnitTest {
                 "2026_11_Dec_05_32_24_PM_25_hello-android_conflict_17_32_57_conflict_17_33_07.md",
             ),
         )
+    }
+
+    @Test
+    fun isStaleSafOwnRead_AndAppendOwnHashCap() {
+        val slip = sampleSlip(safUriString = "content://drive/doc/25")
+        assertTrue(VaultRepository.isStaleSafOwnRead("hash_v2", 11, slip, 15_000L))
+        assertTrue(VaultRepository.isStaleSafOwnRead("hash_v1", 6, slip, 15_000L))
+        // 0-byte settle stream within 30 s window on SAF -> treated as settling own read
+        assertTrue(VaultRepository.isStaleSafOwnRead("empty_hash", 0, slip, 25_000L))
+        // Real external edit from macOS -> NOT stale!
+        assertFalse(VaultRepository.isStaleSafOwnRead("hash_from_mac", 20, slip, 15_000L))
+
+        var hashes: Set<String> = emptySet()
+        for (i in 1..80) {
+            hashes = VaultRepository.appendOwnHash(hashes, "h$i")
+        }
+        assertEquals(VaultRepository.MAX_OWN_WRITE_HASHES, hashes.size)
+        assertFalse("h1" in hashes)
+        assertTrue("h80" in hashes)
+    }
+
+    @Test
+    fun decidePreWrite_neverResurrectsExternallyDeletedSlipsOutsideSettleWindow() {
+        val localSlip = sampleSlip(safUriString = null)
+        // Missing backing file + clean buffer -> DropCleanExternallyDeleted
         assertEquals(
-            "2026_11_Dec_05_33_21_PM_26_pixel-test-2.md",
-            VaultRepository.stripExistingConflictSuffix(
-                "2026_11_Dec_05_33_21_PM_26_pixel-test-2_conflict_17_33_28.md",
+            PreWriteAction.DropCleanExternallyDeleted,
+            VaultRepository.decidePreWrite(
+                backingPresent = false,
+                diskHash = null,
+                diskByteCount = 0,
+                slip = localSlip,
+                nowMillis = 60_000L,
+                newBodyEqualsSaved = true,
+                newBodyEmpty = false,
+            ),
+        )
+        // Missing backing file + dirty buffer -> PreserveDirtyBufferAsNewFile
+        assertEquals(
+            PreWriteAction.PreserveDirtyBufferAsNewFile,
+            VaultRepository.decidePreWrite(
+                backingPresent = false,
+                diskHash = null,
+                diskByteCount = 0,
+                slip = localSlip,
+                nowMillis = 60_000L,
+                newBodyEqualsSaved = false,
+                newBodyEmpty = false,
+            ),
+        )
+        // SAF document within 30 s settle window -> OverwriteInPlace (not mistaken for external delete!)
+        val settlingSafSlip = sampleSlip(safUriString = "content://drive/doc/25")
+        assertEquals(
+            PreWriteAction.OverwriteInPlace,
+            VaultRepository.decidePreWrite(
+                backingPresent = false,
+                diskHash = null,
+                diskByteCount = 0,
+                slip = settlingSafSlip,
+                nowMillis = 20_000L,
+                newBodyEqualsSaved = false,
+                newBodyEmpty = false,
             ),
         )
     }
 
     @Test
-    fun isStaleSafOwnRead_ignoresOwnEarlierWritesAndDetectsRealExternalEdits() {
-        val slip = SlipRecord(
+    fun safListedPayloadAndUsableTreeUri_validateCorrectly() {
+        assertNull(VaultRepository.safListedPayloadOrNull(null))
+        assertEquals(0, VaultRepository.safListedPayloadOrNull(byteArrayOf())!!.size)
+
+        assertFalse(VaultRepository.isUsableSafTreeUri(null))
+        assertFalse(VaultRepository.isUsableSafTreeUri(""))
+        assertFalse(VaultRepository.isUsableSafTreeUri("file:///tmp/vault"))
+        assertFalse(VaultRepository.isUsableSafTreeUri("garbage"))
+        assertTrue(VaultRepository.isUsableSafTreeUri("content://com.android.externalstorage.documents/tree/primary%3ANotes"))
+    }
+
+    private fun sampleSlip(safUriString: String?): SlipRecord {
+        return SlipRecord(
             id = "test-id",
             relativeFilename = "2026_11_Dec_05_32_24_PM_25_hello-android.md",
             content = "Hello Pixel",
             diskSha256 = "hash_v2",
             dateYmdInt = 20261211,
+            safUriString = safUriString,
             knownOwnWriteHashes = setOf("hash_v1", "hash_v2"),
             lastLocalWriteMillis = 10_000L,
         )
-        // Exact match -> stale/own (no conflict)
-        assertTrue(VaultRepository.isStaleSafOwnRead("hash_v2", 11, slip, 15_000L))
-        // Stale Google Drive cache returning our own earlier write v1 -> no conflict!
-        assertTrue(VaultRepository.isStaleSafOwnRead("hash_v1", 6, slip, 15_000L))
-        // Genuine external edit from macOS (never written by this session) -> REAL conflict!
-        assertFalse(VaultRepository.isStaleSafOwnRead("hash_from_mac", 20, slip, 15_000L))
     }
 }

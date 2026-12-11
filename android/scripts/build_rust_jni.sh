@@ -49,7 +49,8 @@ build_abi() {
   echo "==> Building tockslip-core (${rust_target}) -> ${android_abi} (16 KB ELF aligned)"
   cargo build --manifest-path "${CORE_MANIFEST}" --release --locked --target "${rust_target}"
 
-  local static_lib="${REPO_ROOT}/core/target/${rust_target}/release/libtockslip_core.a"
+  local target_root="${CARGO_TARGET_DIR:-${REPO_ROOT}/core/target}"
+  local static_lib="${target_root}/${rust_target}/release/libtockslip_core.a"
   local out_dir="${ANDROID_DIR}/app/src/main/jniLibs/${android_abi}"
   local out_so="${out_dir}/libtockslip_jni.so"
   mkdir -p "${out_dir}"

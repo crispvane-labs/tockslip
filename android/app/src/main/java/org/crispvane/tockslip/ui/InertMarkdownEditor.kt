@@ -35,14 +35,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.crispvane.tockslip.core.TockslipNativeBridge
-import java.nio.charset.StandardCharsets
 
 /**
- * Strictly 2-Primitive Inert Plain-Text Editor:
+ * Strictly 2-Primitive Inert Plain-Text Editor (`v0.2.0`):
  * 1. System Monospace Plain Text (`1.6x` line height, zero clickable links, zero Linkify/WebView,
  *    zero conversion of emoji into visual emoticons — `EmojiSupportMatch.None` + input/paste filter).
  * 2. CommonMark ATX Markdown Headers (`# `..`###### `) memoized via Rust `tockslip_extract_atx_headers_json`
- *    for smooth 120 Hz Pixel 11 Pro XL scrolling without redundant JNI calls.
+ *    with single-pass O(N) UTF-8 byte -> UTF-16 char offset mapping for 120 Hz Pixel 11 Pro XL scrolling.
  */
 @Composable
 fun InertMarkdownEditor(
@@ -50,6 +49,7 @@ fun InertMarkdownEditor(
     onValueChange: (TextFieldValue) -> Unit,
     focusTrigger: Int,
     modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
@@ -60,7 +60,6 @@ fun InertMarkdownEditor(
         runCatching { focusRequester.requestFocus() }
     }
 
-    // Memoize ATX header spans by text identity so 120 Hz scrolling never repeats JNI crossings.
     val cachedHeaders = remember(value.text) {
         if (value.text.isEmpty()) {
             emptyList()
@@ -76,11 +75,16 @@ fun InertMarkdownEditor(
             if (source.isEmpty() || cachedHeaders.isEmpty()) {
                 return@VisualTransformation TransformedText(rawText, OffsetMapping.Identity)
             }
-            val utf8Bytes = source.toByteArray(StandardCharsets.UTF_8)
             val builder = AnnotatedString.Builder(source)
-            for (h in cachedHeaders) {
-                val startChar = utf8ByteOffsetToCharIndex(utf8Bytes, h.byteStart, source.length)
-                val endChar = utf8ByteOffsetToCharIndex(utf8Bytes, h.byteEnd, source.length)
+            val byteOffsets = IntArray(cachedHeaders.size * 2)
+            cachedHeaders.forEachIndexed { index, h ->
+                byteOffsets[index * 2] = h.byteStart
+                byteOffsets[index * 2 + 1] = h.byteEnd
+            }
+            val charIndices = utf8ByteOffsetsToCharIndices(source, byteOffsets)
+            cachedHeaders.forEachIndexed { index, h ->
+                val startChar = charIndices[index * 2]
+                val endChar = charIndices[index * 2 + 1]
                 if (startChar < endChar && endChar <= source.length) {
                     val sizeSp = when (h.level) {
                         1 -> 22.sp
@@ -105,21 +109,8 @@ fun InertMarkdownEditor(
 
     BasicTextField(
         value = value,
-        onValueChange = { incoming ->
-            val filtered = enforcePlainTextNoVisualEmoji(incoming.text)
-            if (filtered == incoming.text) {
-                onValueChange(incoming)
-            } else {
-                val clampedStart = incoming.selection.start.coerceIn(0, filtered.length)
-                val clampedEnd = incoming.selection.end.coerceIn(0, filtered.length)
-                onValueChange(
-                    incoming.copy(
-                        text = filtered,
-                        selection = TextRange(clampedStart, clampedEnd),
-                    ),
-                )
-            }
-        },
+        onValueChange = { incoming -> onValueChange(enforcePlainTextNoVisualEmoji(incoming)) },
+        readOnly = readOnly,
         modifier = modifier
             .fillMaxSize()
             .focusRequester(focusRequester)
@@ -143,10 +134,6 @@ fun InertMarkdownEditor(
     )
 }
 
-/**
- * Inserts plain UTF-8 text at the active cursor or replaces the active selection,
- * advancing the cursor to the end of the inserted text.
- */
 internal fun insertPlainTextAtSelection(current: TextFieldValue, plainText: String): TextFieldValue {
     val clean = sanitizePlainPaste(plainText)
     val start = current.selection.min.coerceIn(0, current.text.length)
@@ -160,10 +147,6 @@ internal fun insertPlainTextAtSelection(current: TextFieldValue, plainText: Stri
     return TextFieldValue(text = updated, selection = TextRange(newCursor, newCursor))
 }
 
-/**
- * Plain-Text Clipboard Air-Lock: reads the system clipboard strictly as literal plain UTF-8
- * text (`coerceToText`), stripping rich HTML spans, visual emoji/emoticons, and NUL control bytes.
- */
 fun readClipboardAsPlainUtf8(context: Context): String? {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ?: return null
@@ -181,42 +164,91 @@ internal fun sanitizePlainPaste(raw: String): String {
     return enforcePlainTextNoVisualEmoji(normalized)
 }
 
-/**
- * Enforces Tockslip's strict plain-text sanctuary: preserves 100% of ASCII (including literal
- * ASCII emoticons like `:)` or `<3`), Latin, punctuation, Markdown, and CJK/Mandarin characters,
- * while stripping visual emoji pictographs and Emoji Presentation Selectors (`U+FE0F`) so no
- * text is ever accepted or converted into visual emoticons.
- */
 internal fun enforcePlainTextNoVisualEmoji(raw: String): String {
+    return stripVisualEmoji(raw, keptBefore = null)
+}
+
+/** Cursor-preserving plain-text filter: remaps selection offsets across any stripped visual emoji. */
+internal fun enforcePlainTextNoVisualEmoji(value: TextFieldValue): TextFieldValue {
+    val raw = value.text
+    val keptBefore = IntArray(raw.length + 1)
+    val filtered = stripVisualEmoji(raw, keptBefore)
+    if (filtered.length == raw.length) return value
+    fun mapIndex(index: Int): Int = keptBefore[index.coerceIn(0, raw.length)]
+    return TextFieldValue(
+        text = filtered,
+        selection = TextRange(mapIndex(value.selection.start), mapIndex(value.selection.end)),
+    )
+}
+
+private fun stripVisualEmoji(raw: String, keptBefore: IntArray?): String {
     if (raw.isEmpty()) return raw
     val sb = StringBuilder(raw.length)
     var i = 0
+    var previousWasStripped = false
     while (i < raw.length) {
         val cp = raw.codePointAt(i)
         val charCount = Character.charCount(cp)
-        if (!isVisualEmojiOrPresentationControl(cp)) {
-            sb.appendCodePoint(cp)
+        val strip = if (cp == ZERO_WIDTH_JOINER) {
+            // Strip ZWJ only when adjacent to a stripped visual emoji; preserve Indic/Persian joiners.
+            val next = i + charCount
+            previousWasStripped || (next < raw.length && isVisualEmojiOrPresentationControl(raw.codePointAt(next)))
+        } else {
+            isVisualEmojiOrPresentationControl(cp)
         }
+        if (keptBefore != null) {
+            for (k in 0 until charCount) keptBefore[i + k] = sb.length
+        }
+        if (!strip) sb.appendCodePoint(cp)
+        previousWasStripped = strip
         i += charCount
     }
+    if (keptBefore != null) keptBefore[raw.length] = sb.length
     return sb.toString()
 }
 
+private const val ZERO_WIDTH_JOINER = 0x200D
+
 private fun isVisualEmojiOrPresentationControl(cp: Int): Boolean {
-    return cp == 0xFE0F || // Emoji Presentation Selector (forces visual color emoticon)
-        cp == 0x200D || // Zero-Width Joiner (composite emoji sequences)
+    return cp == 0xFE0F || // Emoji Presentation Selector
         cp == 0x20E3 || // Combining Enclosing Keycap
         cp in 0x1F000..0x1FAFF || // SMP Emoticons, Pictographs, Symbols, Skin-Tone Modifiers, Flags
-        cp in 0x2600..0x27BF || // Miscellaneous Symbols & Dingbats rendered as visual emoji
+        cp in 0xE0020..0xE007F || // Subdivision-flag tag characters
+        cp in 0x2600..0x27BF || // Miscellaneous Symbols & Dingbats
         cp in 0x231A..0x231B || // Watch / Hourglass
         cp in 0x23E9..0x23F3 || // Media/Clock emoji
         cp in 0x23F8..0x23FA || // Media controls emoji
+        cp in 0x25FD..0x25FE || // Default-emoji medium-small squares
+        cp in 0x2B1B..0x2B1C || // Default-emoji large squares
         cp == 0x2B50 || // Star emoji
         cp == 0x2B55 // Heavy large circle emoji
 }
 
-private fun utf8ByteOffsetToCharIndex(utf8Bytes: ByteArray, byteOffset: Int, maxChars: Int): Int {
-    val clamped = byteOffset.coerceIn(0, utf8Bytes.size)
-    val prefix = String(utf8Bytes, 0, clamped, StandardCharsets.UTF_8)
-    return prefix.length.coerceIn(0, maxChars)
+/** Single-pass O(N) mapping of UTF-8 byte offsets in [text] to UTF-16 char indices. */
+internal fun utf8ByteOffsetsToCharIndices(text: String, byteOffsets: IntArray): IntArray {
+    val order = byteOffsets.indices.sortedBy { byteOffsets[it] }
+    val result = IntArray(byteOffsets.size)
+    var next = 0
+    var bytePos = 0
+    var i = 0
+    while (i < text.length && next < order.size) {
+        val cp = text.codePointAt(i)
+        val width = when {
+            cp < 0x80 -> 1
+            cp < 0x800 -> 2
+            cp < 0x10000 -> 3
+            else -> 4
+        }
+        while (next < order.size && byteOffsets[order[next]] < bytePos + width) {
+            result[order[next]] = i
+            next += 1
+        }
+        bytePos += width
+        i += Character.charCount(cp)
+    }
+    while (next < order.size) {
+        result[order[next]] = text.length
+        next += 1
+    }
+    return result
 }
