@@ -10,6 +10,7 @@ import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.crispvane.tockslip.session.SlipEditorSession
 import org.crispvane.tockslip.storage.VaultRepository
 
@@ -43,7 +44,8 @@ class TockslipViewModel(
     }
 
     override fun onCleared() {
-        session.close()
+        val flushJob = session.close()
+        flushJob.invokeOnCompletion { sessionScope.cancel() }
         super.onCleared()
     }
 

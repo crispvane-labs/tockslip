@@ -226,7 +226,7 @@ fun SnapshotRecoverySheetContent(
     snapshots: List<SnapshotEntry>,
     onRestoreSnapshot: (SnapshotEntry) -> Unit,
 ) {
-    val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    val formatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US) }
     Column(
         modifier = Modifier
             .fillMaxWidth()

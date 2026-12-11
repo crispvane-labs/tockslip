@@ -203,11 +203,12 @@ class SlipEditorSession(
         return scope.launch { persist(t, bodyOverride = null) }
     }
 
-    fun close() {
-        flush()
+    fun close(): Job {
+        val flushJob = flush()
         rollingJob?.cancel()
         autoSlugJob?.cancel()
         searchJob?.cancel()
+        return flushJob
     }
 
     fun refresh(): Job = scope.launch {
@@ -223,6 +224,9 @@ class SlipEditorSession(
             }
             publishSlips(mergeWithSessionRecords(listing.slips))
             restorePendingSlip()
+            if (!listing.safAccessLost && !listing.listingFailed) {
+                dropCleanExternallyDeletedIfMissing(listing.slips)
+            }
             adoptExternalEditIfClean()
         } catch (e: CancellationException) {
             throw e
@@ -525,6 +529,28 @@ class SlipEditorSession(
         if (target.slip != null || editorValue.text.isNotEmpty()) return
         val found = slips.firstOrNull { it.id == wanted } ?: return
         openSlip(found)
+    }
+
+    private suspend fun dropCleanExternallyDeletedIfMissing(listed: List<SlipRecord>) {
+        val t = target
+        val current = t.slip ?: return
+        if (editorValue.text != current.content) return
+        if (listed.any { it.id == current.id }) return
+        saveMutex.withLock {
+            if (t !== target || t.slip !== current || editorValue.text != current.content) return@withLock
+            val inSafSettle = current.safUriString != null &&
+                (nowMillis() - current.lastLocalWriteMillis) < VaultRepository.SAF_EMPTY_SETTLE_WINDOW_MS
+            if (inSafSettle) return@withLock
+            sessionRecords.remove(current.id)
+            deletedIds.add(current.id)
+            publishSlips(slips.filterNot { it.id == current.id })
+            t.slip = null
+            target = EditTarget(null)
+            activeSlip = null
+            onActiveSlipIdChanged(null)
+            editorValue = TextFieldValue("", TextRange.Zero)
+            banner = "Open slip was deleted externally and was not recreated."
+        }
     }
 
     private suspend fun adoptExternalEditIfClean() {

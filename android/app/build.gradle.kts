@@ -1,6 +1,7 @@
 // Copyright 2026 Tockslip Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import java.io.File
 import java.util.Properties
 
@@ -113,6 +114,13 @@ android {
                 val hostJniDir = rootProject.file(".host-jni")
                 if (hostJniDir.isDirectory) {
                     test.systemProperty("java.library.path", hostJniDir.absolutePath)
+                }
+                test.testLogging {
+                    events("passed", "skipped", "failed")
+                    exceptionFormat = TestExceptionFormat.FULL
+                    showCauses = true
+                    showExceptions = true
+                    showStackTraces = true
                 }
             }
         }
