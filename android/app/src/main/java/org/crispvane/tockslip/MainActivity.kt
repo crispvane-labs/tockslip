@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
@@ -33,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +62,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.crispvane.tockslip.core.TockslipNativeBridge
@@ -98,16 +103,25 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     var activeSlip by remember { mutableStateOf<SlipRecord?>(null) }
     var editorText by remember { mutableStateOf("") }
     var focusTrigger by remember { mutableIntStateOf(0) }
+    var autoSlugPendingForSlipId by remember { mutableStateOf<String?>(null) }
     var notSavedBanner by remember { mutableStateOf<String?>(null) }
+
     var showSearchSheet by remember { mutableStateOf(false) }
     var showHelpSheet by remember { mutableStateOf(false) }
     var showSnapshotsSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf("") }
+
+    var showInNoteFindBar by remember { mutableStateOf(false) }
+    var inNoteFindQuery by remember { mutableStateOf("") }
+
     var searchQuery by remember { mutableStateOf("") }
     var safActive by remember { mutableStateOf(repository.getSafTreeUri() != null) }
 
     fun startNewBlankSlip() {
         activeSlip = null
+        autoSlugPendingForSlipId = null
         editorText = ""
         notSavedBanner = null
         focusTrigger += 1
@@ -118,6 +132,12 @@ private fun TockslipRootScreen(repository: VaultRepository) {
             snapshots = repository.listSnapshots()
             showSnapshotsSheet = true
         }
+    }
+
+    fun openRenameDialog() {
+        val current = activeSlip ?: return
+        renameDraft = current.relativeFilename.substringAfterLast("/").removeSuffix(".md")
+        showRenameDialog = true
     }
 
     fun pastePlainFromClipboard() {
@@ -142,10 +162,26 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         focusTrigger += 1
     }
 
+    // Adopt clean external cloud-sync edits on app resume without rewriting disk.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        scope.launch {
+            slips = repository.listSlips()
+            val current = activeSlip
+            if (current != null && editorText == current.content) {
+                val updated = repository.reloadSlipIfExternallyChanged(current)
+                if (updated != null) {
+                    activeSlip = updated
+                    editorText = updated.content
+                }
+            }
+        }
+    }
+
     // Debounced auto-save preserving zero ghost files & SHA-256 conflict safety.
     LaunchedEffect(editorText, activeSlip?.id) {
         if (editorText.isEmpty() && activeSlip == null) return@LaunchedEffect
         delay(600)
+        val wasNew = activeSlip == null
         val outcome = repository.createOrSaveSlip(
             existing = activeSlip,
             newBodyUtf8 = editorText,
@@ -154,11 +190,15 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         when (outcome) {
             is SaveOutcome.Saved -> {
                 activeSlip = outcome.slip
+                if (wasNew) {
+                    autoSlugPendingForSlipId = outcome.slip.id
+                }
                 notSavedBanner = null
                 slips = repository.listSlips()
             }
             is SaveOutcome.ConflictForked -> {
                 activeSlip = outcome.forkedSlip
+                autoSlugPendingForSlipId = null
                 notSavedBanner = "External sync change detected. Saved conflict fork: ${outcome.forkedSlip.relativeFilename}"
                 slips = repository.listSlips()
             }
@@ -167,6 +207,26 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                     notSavedBanner = "NOT SAVED: ${outcome.reason} (Emergency backup: ${outcome.emergencyBackupPath})"
                 }
             }
+        }
+    }
+
+    // One-time 1.5 s session auto-slug refinement for newly created slips without blurring focus.
+    LaunchedEffect(editorText, autoSlugPendingForSlipId) {
+        val current = activeSlip ?: return@LaunchedEffect
+        if (autoSlugPendingForSlipId != current.id) return@LaunchedEffect
+        val line1 = editorText.lineSequence().firstOrNull().orEmpty()
+        if (line1.isBlank()) return@LaunchedEffect
+        delay(1500)
+        val slug = TockslipNativeBridge.nativeSanitizeSlug(line1)
+        if (slug.isBlank()) return@LaunchedEffect
+        val currentBase = current.relativeFilename.substringAfterLast("/")
+        val prefix = extractTimestampAndSeqPrefix(currentBase) ?: return@LaunchedEffect
+        val refinedName = "${prefix}_${slug}.md"
+        val renamed = repository.renameSlip(current, refinedName)
+        if (renamed != null) {
+            activeSlip = renamed
+            autoSlugPendingForSlipId = null
+            slips = repository.listSlips()
         }
     }
 
@@ -200,6 +260,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         }
     }
 
+    val inNoteMatchCount = remember(editorText, inNoteFindQuery) {
+        if (inNoteFindQuery.isEmpty()) 0 else countLiteralOccurrences(editorText, inNoteFindQuery)
+    }
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -215,8 +279,16 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                             showSearchSheet = true
                             true
                         }
+                        event.key == Key.F && !event.isShiftPressed -> {
+                            showInNoteFindBar = !showInNoteFindBar
+                            true
+                        }
                         event.key == Key.R && event.isShiftPressed -> {
                             openSnapshotsSheet()
+                            true
+                        }
+                        event.key == Key.R && !event.isShiftPressed && activeSlip != null -> {
+                            openRenameDialog()
                             true
                         }
                         event.key == Key.Backspace && activeSlip != null -> {
@@ -249,13 +321,43 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = activeSlip != null) { openRenameDialog() },
                     )
                     Text(
                         text = if (safActive) "SAF Folder" else "Private Vault",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+                if (showInNoteFindBar) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = inNoteFindQuery,
+                            onValueChange = { inNoteFindQuery = it },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Find in note (literal)") },
+                        )
+                        Text(
+                            text = "$inNoteMatchCount",
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        IconButton(onClick = {
+                            showInNoteFindBar = false
+                            inNoteFindQuery = ""
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close in-note find")
+                        }
+                    }
                 }
                 if (notSavedBanner != null) {
                     Surface(
@@ -310,7 +412,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = "Delete slip safely")
                     }
                     IconButton(onClick = { showHelpSheet = true }) {
-                        Icon(Icons.Default.HelpOutline, contentDescription = "Offline Search Help")
+                        Icon(Icons.Default.HelpOutline, contentDescription = "Offline Help and Privacy Policy")
                     }
                 }
             }
@@ -332,6 +434,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                 slips = filteredSlips,
                 onSelectSlip = { selected ->
                     activeSlip = selected
+                    autoSlugPendingForSlipId = null
                     editorText = selected.content
                     notSavedBanner = null
                     showSearchSheet = false
@@ -344,11 +447,12 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         ModalBottomSheet(onDismissRequest = { showSnapshotsSheet = false }) {
             SnapshotRecoverySheetContent(
                 snapshots = snapshots,
-                onRestoreSnapshot = { entry ->
+                onRestoreSnapshot = { entry: SnapshotEntry ->
                     scope.launch {
                         val restored = repository.readSnapshot(entry)
                         if (restored != null) {
                             activeSlip = null
+                            autoSlugPendingForSlipId = null
                             editorText = restored
                             notSavedBanner = null
                         }
@@ -365,13 +469,54 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         }
     }
 
+    if (showRenameDialog && activeSlip != null) {
+        val target = activeSlip!!
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Rename Slip") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    placeholder = { Text("7-OS safe filename stem") },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRenameDialog = false
+                        val sanitized = TockslipNativeBridge.nativeSanitizeSlug(renameDraft)
+                        if (sanitized.isNotBlank()) {
+                            scope.launch {
+                                val renamed = repository.renameSlip(target, "$sanitized.md")
+                                if (renamed != null) {
+                                    activeSlip = renamed
+                                    autoSlugPendingForSlipId = null
+                                    slips = repository.listSlips()
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text("Rename")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     if (showDeleteConfirm && activeSlip != null) {
         val target = activeSlip!!
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete Slip Safely?") },
             text = {
-                Text("A recovery snapshot of ${target.relativeFilename} will be saved locally before moving it to Trash / removing it.")
+                Text("A recovery snapshot of ${target.relativeFilename} will be saved locally before removing it.")
             },
             confirmButton = {
                 TextButton(
@@ -400,4 +545,25 @@ private fun TockslipRootScreen(repository: VaultRepository) {
             },
         )
     }
+}
+
+private fun extractTimestampAndSeqPrefix(baseFilename: String): String? {
+    // Matches YYYY_DD_MMM_HH_mm_ss_AM_<N> (8 underscore-separated segments)
+    val stem = baseFilename.removeSuffix(".md")
+    val parts = stem.split("_")
+    if (parts.size < 8) return null
+    return parts.take(8).joinToString("_")
+}
+
+internal fun countLiteralOccurrences(haystack: String, needle: String): Int {
+    if (needle.isEmpty() || haystack.isEmpty()) return 0
+    var count = 0
+    var idx = 0
+    while (true) {
+        val found = haystack.indexOf(needle, startIndex = idx, ignoreCase = true)
+        if (found < 0) break
+        count += 1
+        idx = found + needle.length
+    }
+    return count
 }

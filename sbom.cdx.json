@@ -1,9 +1,9 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 2,
+  "version": 3,
   "metadata": {
-    "timestamp": "2026-12-09T22:41:45Z",
+    "timestamp": "2026-12-11T04:50:06Z",
     "component": {
       "type": "application",
       "name": "tockslip",
@@ -15,7 +15,7 @@
           }
         }
       ],
-      "description": "Air-gapped, Hardened Runtime, body-caret-first plain-Markdown Zettelkasten slip-box for macOS powered by Swift 6 AppKit and a zero-dependency portable Rust core."
+      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS and Android powered by a zero-dependency portable Rust core."
     }
   },
   "components": [
@@ -46,6 +46,62 @@
         }
       ],
       "description": "Native macOS Swift 6 / AppKit NSTextView shell with SF Mono typography, zero network entitlements, zero clickable links, and offline Help menu search operator catalog."
+    },
+    {
+      "type": "application",
+      "name": "TockslipAndroid",
+      "version": "0.1.0",
+      "purl": "pkg:maven/org.crispvane/tockslip@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Native Android Jetpack Compose Material 3 shell targeting Pixel 11 Pro XL (API 36+, 16 KB ELF aligned JNI bridge, zero INTERNET or MANAGE_EXTERNAL_STORAGE permissions, hybrid private vault + SAF)."
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose:compose-bom",
+      "version": "2025.12.00",
+      "purl": "pkg:maven/androidx.compose/compose-bom@2025.12.00",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "AndroidX Jetpack Compose Bill of Materials (UI, Material 3, Foundation, Icons)."
+    },
+    {
+      "type": "library",
+      "name": "androidx.documentfile:documentfile",
+      "version": "1.0.1",
+      "purl": "pkg:maven/androidx.documentfile/documentfile@1.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "AndroidX Storage Access Framework (SAF) DocumentFile wrapper for opt-in external folder vaults."
+    },
+    {
+      "type": "library",
+      "name": "androidx.profileinstaller:profileinstaller",
+      "version": "1.4.1",
+      "purl": "pkg:maven/androidx.profileinstaller/profileinstaller@1.4.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "AndroidX Baseline Profile installer for ART startup and DEX execution optimization."
     }
   ],
   "dependencies": [
@@ -53,6 +109,15 @@
       "ref": "pkg:swift/TockslipMac@0.1.0",
       "dependsOn": [
         "pkg:cargo/tockslip-core@0.1.0"
+      ]
+    },
+    {
+      "ref": "pkg:maven/org.crispvane/tockslip@0.1.0",
+      "dependsOn": [
+        "pkg:cargo/tockslip-core@0.1.0",
+        "pkg:maven/androidx.compose/compose-bom@2025.12.00",
+        "pkg:maven/androidx.documentfile/documentfile@1.0.1",
+        "pkg:maven/androidx.profileinstaller/profileinstaller@1.4.1"
       ]
     },
     {

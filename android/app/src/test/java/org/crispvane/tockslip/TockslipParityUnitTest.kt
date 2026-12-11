@@ -19,9 +19,19 @@ class TockslipParityUnitTest {
             VaultRepository.parseDateYmdFromFilename("2026_11_Dec_03_20_10_PM_1_pixel-notes.md"),
         )
         assertEquals(
+            20261211,
+            VaultRepository.parseDateYmdFromFilename("sub/folder/2026_11_Dec_03_20_10_PM_1_nested.md"),
+        )
+        assertEquals(
             20260105,
             VaultRepository.parseDateYmdFromFilename("2026_05_Jan_09_00_00_AM_42.md"),
         )
+    }
+
+    @Test
+    fun countLiteralOccurrences_countsCaseInsensitiveNonOverlappingMatches() {
+        assertEquals(3, countLiteralOccurrences("Koha koha KOHA alma", "koha"))
+        assertEquals(0, countLiteralOccurrences("hello", ""))
     }
 
     @Test

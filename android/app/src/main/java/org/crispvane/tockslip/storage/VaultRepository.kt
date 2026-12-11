@@ -6,7 +6,6 @@ package org.crispvane.tockslip.storage
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -16,17 +15,6 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-
-data class SnapshotEntry(
-    val filename: String,
-    val lastModifiedMillis: Long,
-    val sizeBytes: Long,
-)
-
-sealed interface DeleteOutcome {
-    data class Deleted(val movedToOsTrash: Boolean, val backupSnapshotName: String) : DeleteOutcome
-    data class Failed(val reason: String) : DeleteOutcome
-}
 
 data class SlipRecord(
     val id: String,
@@ -38,10 +26,21 @@ data class SlipRecord(
     val localFile: File? = null,
 )
 
+data class SnapshotEntry(
+    val filename: String,
+    val lastModifiedMillis: Long,
+    val sizeBytes: Long,
+)
+
 sealed interface SaveOutcome {
     data class Saved(val slip: SlipRecord) : SaveOutcome
     data class ConflictForked(val forkedSlip: SlipRecord, val originalFilename: String) : SaveOutcome
     data class FailedNotSaved(val reason: String, val emergencyBackupPath: String) : SaveOutcome
+}
+
+sealed interface DeleteOutcome {
+    data class Deleted(val backupSnapshotName: String) : DeleteOutcome
+    data class Failed(val reason: String) : DeleteOutcome
 }
 
 /**
@@ -49,8 +48,8 @@ sealed interface SaveOutcome {
  * 1. Default zero-permission app-private vault (`context.filesDir/tockslip_vault`) for instant
  *    `< 8 ms` first-launch capture with zero Play Store storage permission friction.
  * 2. Opt-in Storage Access Framework (SAF: `ACTION_OPEN_DOCUMENT_TREE`) external folder vault
- *    for Google Drive / Syncthing / Nextcloud / Documents folder sync (100% Play Store compliant;
- *    never requests `MANAGE_EXTERNAL_STORAGE`).
+ *    with bounded recursive visible subfolder indexing (`<= 256` dirs, skipping `.*` dot-folders).
+ *    Never requests `MANAGE_EXTERNAL_STORAGE`.
  */
 class VaultRepository(private val context: Context) {
     private val prefs = context.getSharedPreferences("tockslip_vault_prefs", Context.MODE_PRIVATE)
@@ -68,17 +67,25 @@ class VaultRepository(private val context: Context) {
         prefs.edit().putString(KEY_SAF_TREE_URI, uri.toString()).apply()
     }
 
-    fun clearSafTreeUri() {
-        prefs.edit().remove(KEY_SAF_TREE_URI).apply()
-    }
-
     suspend fun listSlips(): List<SlipRecord> = withContext(Dispatchers.IO) {
         val safUri = getSafTreeUri()
         if (safUri != null) {
-            listSafSlips(safUri)
+            listSafSlipsRecursive(safUri)
         } else {
-            listPrivateSlips()
+            listPrivateSlipsRecursive()
         }
+    }
+
+    /**
+     * Clean-session external sync adoption: if the active slip changed externally on disk
+     * and the user has no unsaved local edits, adopt the updated disk content without rewriting.
+     */
+    suspend fun reloadSlipIfExternallyChanged(slip: SlipRecord): SlipRecord? = withContext(Dispatchers.IO) {
+        val currentBytes = readCurrentBytes(slip) ?: return@withContext null
+        val diskHash = TockslipNativeBridge.nativeSha256Hex(currentBytes)
+        if (diskHash == slip.diskSha256) return@withContext null
+        val updatedText = currentBytes.toString(StandardCharsets.UTF_8)
+        slip.copy(content = updatedText, diskSha256 = diskHash)
     }
 
     suspend fun createOrSaveSlip(
@@ -124,8 +131,9 @@ class VaultRepository(private val context: Context) {
                 if (currentDiskBytes != null) {
                     val diskHash = TockslipNativeBridge.nativeSha256Hex(currentDiskBytes)
                     if (diskHash != existing.diskSha256) {
+                        val baseName = existing.relativeFilename.substringAfterLast("/")
                         val conflictName = TockslipNativeBridge.nativeFormatConflictFilename(
-                            originalFilename = existing.relativeFilename,
+                            originalFilename = baseName,
                             hour24 = now.hour,
                             minute = now.minute,
                             second = now.second,
@@ -150,6 +158,48 @@ class VaultRepository(private val context: Context) {
                 emergencyBackupPath = backup.name,
             )
         }
+    }
+
+    /**
+     * Renames a slip safely (used for both 1.5 s one-time session auto-slug and Ctrl+R manual rename).
+     */
+    suspend fun renameSlip(slip: SlipRecord, newBaseFilename: String): SlipRecord? = withContext(Dispatchers.IO) {
+        val cleanName = if (newBaseFilename.endsWith(".md")) newBaseFilename else "$newBaseFilename.md"
+        val currentBase = slip.relativeFilename.substringAfterLast("/")
+        if (cleanName == currentBase) return@withContext slip
+
+        val parentPrefix = slip.relativeFilename.substringBeforeLast("/", missingDelimiterValue = "")
+        val newRelative = if (parentPrefix.isEmpty()) cleanName else "$parentPrefix/$cleanName"
+
+        return@withContext runCatching {
+            when {
+                slip.safUri != null -> {
+                    val renamedUri = DocumentsContract.renameDocument(
+                        context.contentResolver,
+                        slip.safUri,
+                        cleanName,
+                    ) ?: return@runCatching null
+                    slip.copy(
+                        id = renamedUri.toString(),
+                        relativeFilename = newRelative,
+                        dateYmdInt = parseDateYmdFromFilename(cleanName),
+                        safUri = renamedUri,
+                    )
+                }
+                slip.localFile != null -> {
+                    val dest = File(slip.localFile.parentFile ?: defaultVaultDir, cleanName)
+                    if (dest.exists()) return@runCatching null
+                    if (!slip.localFile.renameTo(dest)) return@runCatching null
+                    slip.copy(
+                        id = newRelative,
+                        relativeFilename = newRelative,
+                        dateYmdInt = parseDateYmdFromFilename(cleanName),
+                        localFile = dest,
+                    )
+                }
+                else -> null
+            }
+        }.getOrNull()
     }
 
     suspend fun writeRollingSnapshot(filename: String, content: String): File? = withContext(Dispatchers.IO) {
@@ -179,8 +229,8 @@ class VaultRepository(private val context: Context) {
 
     /**
      * Safe deletion with mandatory pre-delete local snapshot backup.
-     * Uses Android SAF `DocumentsContract.trashDocument` on API 30+ when supported by the
-     * provider, falling back to document/file removal with guaranteed snapshot recoverability.
+     * Removes via SAF `DocumentsContract.deleteDocument` / `DocumentFile.delete()` or local file delete
+     * while guaranteeing snapshot recoverability in `noBackupFilesDir`.
      */
     suspend fun deleteSlipSafely(slip: SlipRecord): DeleteOutcome = withContext(Dispatchers.IO) {
         val backup = runCatching {
@@ -190,25 +240,17 @@ class VaultRepository(private val context: Context) {
 
         return@withContext try {
             if (slip.safUri != null) {
-                var trashed = false
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    trashed = runCatching {
-                        DocumentsContract.trashDocument(context.contentResolver, slip.safUri) != null
-                    }.getOrDefault(false)
-                }
-                if (trashed) {
-                    DeleteOutcome.Deleted(movedToOsTrash = true, backupSnapshotName = backupName)
+                val removed = runCatching {
+                    DocumentsContract.deleteDocument(context.contentResolver, slip.safUri)
+                }.getOrDefault(false) || (DocumentFile.fromSingleUri(context, slip.safUri)?.delete() == true)
+                if (removed) {
+                    DeleteOutcome.Deleted(backupSnapshotName = backupName)
                 } else {
-                    val doc = DocumentFile.fromSingleUri(context, slip.safUri)
-                    if (doc != null && doc.delete()) {
-                        DeleteOutcome.Deleted(movedToOsTrash = false, backupSnapshotName = backupName)
-                    } else {
-                        DeleteOutcome.Failed("SAF provider declined delete for ${slip.relativeFilename}")
-                    }
+                    DeleteOutcome.Failed("SAF provider declined delete for ${slip.relativeFilename}")
                 }
             } else if (slip.localFile != null) {
                 if (!slip.localFile.exists() || slip.localFile.delete()) {
-                    DeleteOutcome.Deleted(movedToOsTrash = false, backupSnapshotName = backupName)
+                    DeleteOutcome.Deleted(backupSnapshotName = backupName)
                 } else {
                     DeleteOutcome.Failed("Could not remove ${slip.relativeFilename}")
                 }
@@ -228,49 +270,82 @@ class VaultRepository(private val context: Context) {
         return snap
     }
 
-    private fun listPrivateSlips(): List<SlipRecord> {
-        val files = defaultVaultDir.listFiles { f -> f.isFile && f.name.endsWith(".md") && !f.name.startsWith(".") }
-            .orEmpty()
-            .sortedByDescending { it.lastModified() }
-        return files.mapNotNull { file ->
-            runCatching {
-                val bytes = file.readBytes()
-                val text = bytes.toString(StandardCharsets.UTF_8)
-                val hash = TockslipNativeBridge.nativeSha256Hex(bytes)
-                SlipRecord(
-                    id = file.name,
-                    relativeFilename = file.name,
-                    content = text,
-                    diskSha256 = hash,
-                    dateYmdInt = parseDateYmdFromFilename(file.name),
-                    localFile = file,
-                )
-            }.getOrNull()
+    private fun listPrivateSlipsRecursive(): List<SlipRecord> {
+        val records = mutableListOf<Pair<Long, SlipRecord>>()
+        val queue = ArrayDeque<Pair<File, String>>()
+        queue.add(defaultVaultDir to "")
+        var visitedDirs = 0
+
+        while (queue.isNotEmpty() && visitedDirs < MAX_VISIBLE_DIRS) {
+            val (dir, relPrefix) = queue.removeFirst()
+            visitedDirs += 1
+            for (child in dir.listFiles().orEmpty()) {
+                val name = child.name
+                if (name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    val nextPrefix = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                    queue.add(child to nextPrefix)
+                } else if (child.isFile && name.endsWith(".md")) {
+                    val relPath = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                    runCatching {
+                        val bytes = child.readBytes()
+                        val text = bytes.toString(StandardCharsets.UTF_8)
+                        val hash = TockslipNativeBridge.nativeSha256Hex(bytes)
+                        records.add(
+                            child.lastModified() to SlipRecord(
+                                id = relPath,
+                                relativeFilename = relPath,
+                                content = text,
+                                diskSha256 = hash,
+                                dateYmdInt = parseDateYmdFromFilename(name),
+                                localFile = child,
+                            ),
+                        )
+                    }
+                }
+            }
         }
+        return records.sortedByDescending { it.first }.map { it.second }
     }
 
-    private fun listSafSlips(treeUri: Uri): List<SlipRecord> {
+    private fun listSafSlipsRecursive(treeUri: Uri): List<SlipRecord> {
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
-        return root.listFiles()
-            .filter { it.isFile && (it.name?.endsWith(".md") == true) && (it.name?.startsWith(".") == false) }
-            .sortedByDescending { it.lastModified() }
-            .mapNotNull { doc ->
-                val name = doc.name ?: return@mapNotNull null
-                runCatching {
-                    val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() }
-                        ?: ByteArray(0)
-                    val text = bytes.toString(StandardCharsets.UTF_8)
-                    val hash = TockslipNativeBridge.nativeSha256Hex(bytes)
-                    SlipRecord(
-                        id = doc.uri.toString(),
-                        relativeFilename = name,
-                        content = text,
-                        diskSha256 = hash,
-                        dateYmdInt = parseDateYmdFromFilename(name),
-                        safUri = doc.uri,
-                    )
-                }.getOrNull()
+        val records = mutableListOf<Pair<Long, SlipRecord>>()
+        val queue = ArrayDeque<Pair<DocumentFile, String>>()
+        queue.add(root to "")
+        var visitedDirs = 0
+
+        while (queue.isNotEmpty() && visitedDirs < MAX_VISIBLE_DIRS) {
+            val (dir, relPrefix) = queue.removeFirst()
+            visitedDirs += 1
+            for (doc in dir.listFiles()) {
+                val name = doc.name ?: continue
+                if (name.startsWith(".")) continue
+                if (doc.isDirectory) {
+                    val nextPrefix = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                    queue.add(doc to nextPrefix)
+                } else if (doc.isFile && name.endsWith(".md")) {
+                    val relPath = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                    runCatching {
+                        val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() }
+                            ?: ByteArray(0)
+                        val text = bytes.toString(StandardCharsets.UTF_8)
+                        val hash = TockslipNativeBridge.nativeSha256Hex(bytes)
+                        records.add(
+                            doc.lastModified() to SlipRecord(
+                                id = doc.uri.toString(),
+                                relativeFilename = relPath,
+                                content = text,
+                                diskSha256 = hash,
+                                dateYmdInt = parseDateYmdFromFilename(name),
+                                safUri = doc.uri,
+                            ),
+                        )
+                    }
+                }
             }
+        }
+        return records.sortedByDescending { it.first }.map { it.second }
     }
 
     private fun readCurrentBytes(slip: SlipRecord): ByteArray? {
@@ -333,10 +408,12 @@ class VaultRepository(private val context: Context) {
 
     companion object {
         private const val KEY_SAF_TREE_URI = "saf_tree_uri"
+        private const val MAX_VISIBLE_DIRS = 256
 
         internal fun parseDateYmdFromFilename(filename: String): Int {
             // Matches YYYY_DD_MMM_... (e.g., 2026_11_Dec_...)
-            val parts = filename.split("_")
+            val base = filename.substringAfterLast("/")
+            val parts = base.split("_")
             if (parts.size < 3) return 0
             val year = parts[0].toIntOrNull() ?: return 0
             val day = parts[1].toIntOrNull() ?: return 0

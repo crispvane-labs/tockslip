@@ -100,6 +100,18 @@ jobs:
             exit 1
           fi
 
+          # Verify uncompressed 16 KB JNI storage inside AAB & inspect DEX footprint
+          python3 - <<'PY'
+          import zipfile, sys
+          with zipfile.ZipFile("android/app/build/outputs/bundle/release/app-release.aab") as zf:
+              dex_total = sum(i.file_size for i in zf.infolist() if i.filename.endswith(".dex"))
+              so_entries = [i for i in zf.infolist() if i.filename.endswith("libtockslip_jni.so")]
+              print(f"AAB DEX uncompressed total: {dex_total} bytes")
+              print(f"AAB JNI .so entries: {[i.filename for i in so_entries]}")
+              if len(so_entries) < 2:
+                  sys.exit("ERROR: Expected arm64-v8a and x86_64 libtockslip_jni.so inside AAB!")
+          PY
+
           USER_PATH_TOKEN="/""Users/"
           if strings android/app/src/main/jniLibs/arm64-v8a/libtockslip_jni.so | grep -q "${USER_PATH_TOKEN}"; then
             echo "ERROR: Local user-home path leaked in compiled arm64-v8a native library!"
