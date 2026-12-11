@@ -3,11 +3,8 @@
   Copyright 2026 Tockslip Contributors
   SPDX-License-Identifier: Apache-2.0
 
-  SECURITY & PRIVACY INVARIANT:
-  - ZERO android.permission.INTERNET
-  - ZERO android.permission.ACCESS_NETWORK_STATE
-  - ZERO android.permission.MANAGE_EXTERNAL_STORAGE (Google Play policy compliant)
-  - External folders accessed strictly via Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE).
+  Air-gapped manifest invariant: declares zero network or broad-storage permissions.
+  External folders are accessed strictly via Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE).
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
