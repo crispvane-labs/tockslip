@@ -4,7 +4,12 @@
 package org.crispvane.tockslip
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +44,18 @@ class TockslipViewModel(
         session.start()
     }
 
+    private val uiPrefs = application.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+
+    var darkModeOverride by mutableStateOf(
+        if (uiPrefs.contains(KEY_DARK_MODE)) uiPrefs.getBoolean(KEY_DARK_MODE, false) else null,
+    )
+        private set
+
+    fun setDarkModeEnabled(enabled: Boolean) {
+        darkModeOverride = enabled
+        uiPrefs.edit { putBoolean(KEY_DARK_MODE, enabled) }
+    }
+
     fun onSafFolderSelected(uri: Uri) {
         session.switchVault { repository.persistSafTreeUriString(uri.toString()) }
     }
@@ -51,5 +68,7 @@ class TockslipViewModel(
 
     private companion object {
         const val KEY_ACTIVE_SLIP_ID = "active_slip_id"
+        const val PREFS_UI = "tockslip_ui_prefs"
+        const val KEY_DARK_MODE = "dark_mode_enabled"
     }
 }

@@ -4,9 +4,11 @@
 package org.crispvane.tockslip
 
 import android.app.Application
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +32,13 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -48,6 +53,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -103,9 +109,27 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TockslipTheme {
+            val darkTheme = viewModel.darkModeOverride ?: isSystemInDarkTheme()
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                )
+                onDispose {}
+            }
+            TockslipTheme(darkTheme = darkTheme) {
                 TockslipRootScreen(
                     session = viewModel.session,
+                    darkTheme = darkTheme,
+                    onToggleDarkMode = viewModel::setDarkModeEnabled,
                     currentSafTreeUri = {
                         viewModel.repository.getSafTreeUriString()?.let { runCatching { it.toUri() }.getOrNull() }
                     },
@@ -125,6 +149,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun TockslipRootScreen(
     session: SlipEditorSession,
+    darkTheme: Boolean,
+    onToggleDarkMode: (Boolean) -> Unit,
     currentSafTreeUri: () -> Uri?,
     onSafFolderSelected: (Uri) -> Unit,
 ) {
@@ -308,6 +334,23 @@ internal fun TockslipRootScreen(
                                     showOverflowMenu = false
                                     session.forceSyncNow()
                                 },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Dark Mode") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (darkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                        contentDescription = null,
+                                    )
+                                },
+                                trailingIcon = {
+                                    Switch(
+                                        checked = darkTheme,
+                                        onCheckedChange = null,
+                                    )
+                                },
+                                modifier = Modifier.testTag("dark-mode-toggle"),
+                                onClick = { onToggleDarkMode(!darkTheme) },
                             )
                             DropdownMenuItem(
                                 text = { Text("Select SAF Vault Folder") },

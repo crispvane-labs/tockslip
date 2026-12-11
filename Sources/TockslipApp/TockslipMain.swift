@@ -27,6 +27,8 @@ private final class SearchGenerationCounter: @unchecked Sendable {
 @MainActor
 final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
     private static let bookmarkDefaultsKey = "TockslipSelectedFolderBookmarkV1"
+    private static let darkModeDefaultsKey = "TockslipDarkModeOverrideV1"
+    private var darkModeMenuItem: NSMenuItem?
 
     private var mainWindow: NSWindow!
     private var mainSplitView: TockslipResizableSplitView!
@@ -70,6 +72,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
         buildMainMenu()
         buildMainWindow()
+        applySavedAppearancePreference()
         refreshNotesList(synchronous: true)
 
         // Launch directly into a fresh empty slip with the body caret blinking at Line 1, Col 0.
@@ -380,6 +383,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         viewMenu.addItem(eqZoom)
         viewMenu.addItem(withTitle: "Zoom Out Font", action: #selector(handleZoomOutFont(_:)), keyEquivalent: "-")
         viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
+        viewMenu.addItem(.separator())
+        let darkItem = NSMenuItem(
+            title: "Dark Mode",
+            action: #selector(handleToggleDarkMode(_:)),
+            keyEquivalent: "d"
+        )
+        darkItem.keyEquivalentModifierMask = [.command, .option]
+        darkModeMenuItem = darkItem
+        viewMenu.addItem(darkItem)
         viewMenuItem.submenu = viewMenu
 
         // Help Menu (Static Zero-PII Typed Search Operator Catalog + Features & Usage Guide)
@@ -457,6 +469,32 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
     @objc private func handleResetFontZoom(_ sender: Any?) {
         editorTextView.resetFontZoom()
+    }
+
+    private func isEffectiveDarkAppearance() -> Bool {
+        if let stored = UserDefaults.standard.object(forKey: Self.darkModeDefaultsKey) as? Bool {
+            return stored
+        }
+        return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    private func applySavedAppearancePreference() {
+        let isDark: Bool
+        if let stored = UserDefaults.standard.object(forKey: Self.darkModeDefaultsKey) as? Bool {
+            isDark = stored
+            NSApp.appearance = NSAppearance(named: stored ? .darkAqua : .aqua)
+        } else {
+            isDark = isEffectiveDarkAppearance()
+        }
+        darkModeMenuItem?.state = isDark ? .on : .off
+    }
+
+    @objc private func handleToggleDarkMode(_ sender: Any?) {
+        let nextDark = !isEffectiveDarkAppearance()
+        UserDefaults.standard.set(nextDark, forKey: Self.darkModeDefaultsKey)
+        NSApp.appearance = NSAppearance(named: nextDark ? .darkAqua : .aqua)
+        darkModeMenuItem?.state = nextDark ? .on : .off
+        editorTextView.applyTwoPrimitiveStyling()
     }
 
     private func startNewEmptySlipSession() {

@@ -1,13 +1,13 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 5,
+  "version": 6,
   "metadata": {
-    "timestamp": "2026-12-11T11:02:00Z",
+    "timestamp": "2026-12-11T23:18:00Z",
     "component": {
       "type": "application",
       "name": "tockslip",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "licenses": [
         {
           "license": {
@@ -15,7 +15,7 @@
           }
         }
       ],
-      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS (v0.1.0) and Android (v0.3.0) powered by a zero-dependency portable Rust core."
+      "description": "Air-gapped, body-caret-first plain-Markdown Zettelkasten slip-box for macOS (v0.1.0) and Android (v0.4.0) powered by a zero-dependency portable Rust core."
     }
   },
   "components": [
@@ -50,8 +50,8 @@
     {
       "type": "application",
       "name": "TockslipAndroid",
-      "version": "0.3.0",
-      "purl": "pkg:maven/org.crispvane/tockslip@0.3.0",
+      "version": "0.4.0",
+      "purl": "pkg:maven/org.crispvane/tockslip@0.4.0",
       "licenses": [
         {
           "license": {
@@ -59,7 +59,7 @@
           }
         }
       ],
-      "description": "Native Android Jetpack Compose Material 3 shell v0.3.0 (versionCode 3) targeting Pixel 11 Pro XL (API 36+, 16 KB ELF aligned JNI bridge, zero INTERNET or MANAGE_EXTERNAL_STORAGE permissions, event-driven ContentObserver/FileObserver + sub-second bidirectional SAF live sync)."
+      "description": "Native Android Jetpack Compose Material 3 shell v0.4.0 (versionCode 4) targeting Pixel 11 Pro XL (API 36+, 16 KB ELF aligned JNI bridge, zero INTERNET or MANAGE_EXTERNAL_STORAGE permissions, macOS Light/Dark Aqua theme toggle, event-driven bidirectional SAF live sync)."
     },
     {
       "type": "library",
@@ -112,7 +112,7 @@
       ]
     },
     {
-      "ref": "pkg:maven/org.crispvane/tockslip@0.3.0",
+      "ref": "pkg:maven/org.crispvane/tockslip@0.4.0",
       "dependsOn": [
         "pkg:cargo/tockslip-core@0.1.0",
         "pkg:maven/androidx.compose/compose-bom@2025.12.00",

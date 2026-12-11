@@ -9,6 +9,8 @@ import org.crispvane.tockslip.session.parseTimestampAndSeqComponents
 import org.crispvane.tockslip.storage.PreWriteAction
 import org.crispvane.tockslip.storage.SlipRecord
 import org.crispvane.tockslip.storage.VaultRepository
+import org.crispvane.tockslip.ui.TockslipMacDarkColors
+import org.crispvane.tockslip.ui.TockslipMacLightColors
 import org.crispvane.tockslip.ui.TockslipOfflineHelpCatalog
 import org.crispvane.tockslip.ui.enforcePlainTextNoVisualEmoji
 import org.crispvane.tockslip.ui.insertPlainTextAtSelection
@@ -194,6 +196,21 @@ class TockslipParityUnitTest {
         assertFalse(VaultRepository.isUsableSafTreeUri("file:///tmp/vault"))
         assertFalse(VaultRepository.isUsableSafTreeUri("garbage"))
         assertTrue(VaultRepository.isUsableSafTreeUri("content://com.android.externalstorage.documents/tree/primary%3ANotes"))
+    }
+
+    @Test
+    fun macosThemes_useAuthenticMacOsAquaAndDarkAquaColorSchemes() {
+        // Dark Aqua matches NSColor.textBackgroundColor (#1E1E1E), windowBackgroundColor (#282828), systemBlue (#0A84FF)
+        assertEquals(0xFF1E1E1EL, TockslipMacDarkColors.background.value.toLong() shr 32)
+        assertEquals(0xFF282828L, TockslipMacDarkColors.surface.value.toLong() shr 32)
+        assertEquals(0xFF0A84FFL, TockslipMacDarkColors.primary.value.toLong() shr 32)
+        assertEquals(0xFFF5F5F7L, TockslipMacDarkColors.onBackground.value.toLong() shr 32)
+
+        // Light Aqua matches NSColor.textBackgroundColor (#FFFFFF), windowBackgroundColor (#F5F5F7), systemBlue (#007AFF)
+        assertEquals(0xFFFFFFFFL, TockslipMacLightColors.background.value.toLong() shr 32)
+        assertEquals(0xFFF5F5F7L, TockslipMacLightColors.surface.value.toLong() shr 32)
+        assertEquals(0xFF007AFFL, TockslipMacLightColors.primary.value.toLong() shr 32)
+        assertEquals(0xFF1D1D1FL, TockslipMacLightColors.onBackground.value.toLong() shr 32)
     }
 
     private fun sampleSlip(safUriString: String?): SlipRecord {

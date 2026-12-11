@@ -10,30 +10,30 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Pixel 11 Pro XL OLED-native True Dark & high-contrast Light palettes (WCAG 2.2 AA).
-private val TockslipDarkColors = darkColorScheme(
-    primary = Color(0xFF93C5FD),
-    onPrimary = Color(0xFF0B1120),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFE5E7EB),
-    surface = Color(0xFF0B0F19),
-    onSurface = Color(0xFFF3F4F6),
-    surfaceVariant = Color(0xFF1E293B),
-    onSurfaceVariant = Color(0xFFCBD5E1),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF1F0909),
+// macOS Dark Aqua & Light Aqua colour schemes (matching AppKit NSColor semantics).
+internal val TockslipMacDarkColors = darkColorScheme(
+    primary = Color(0xFF0A84FF),         // macOS systemBlue (Dark Aqua)
+    onPrimary = Color(0xFFFFFFFF),
+    background = Color(0xFF1E1E1E),      // macOS NSColor.textBackgroundColor (Dark Aqua)
+    onBackground = Color(0xFFF5F5F7),    // macOS NSColor.textColor (Dark Aqua)
+    surface = Color(0xFF282828),         // macOS NSColor.windowBackgroundColor (Dark Aqua)
+    onSurface = Color(0xFFF5F5F7),
+    surfaceVariant = Color(0xFF3A3A3C),  // macOS elevated control surface (Dark Aqua)
+    onSurfaceVariant = Color(0xFF98989D), // macOS secondaryLabelColor (Dark Aqua)
+    error = Color(0xFFFF453A),           // macOS systemRed (Dark Aqua)
+    onError = Color(0xFFFFFFFF),
 )
 
-private val TockslipLightColors = lightColorScheme(
-    primary = Color(0xFF1D4ED8),
+internal val TockslipMacLightColors = lightColorScheme(
+    primary = Color(0xFF007AFF),         // macOS systemBlue (Light Aqua)
     onPrimary = Color(0xFFFFFFFF),
-    background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF0F172A),
-    surface = Color(0xFFF8FAFC),
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFE2E8F0),
-    onSurfaceVariant = Color(0xFF334155),
-    error = Color(0xFFB91C1C),
+    background = Color(0xFFFFFFFF),      // macOS NSColor.textBackgroundColor (Light Aqua)
+    onBackground = Color(0xFF1D1D1F),    // macOS NSColor.textColor (Light Aqua)
+    surface = Color(0xFFF5F5F7),         // macOS NSColor.windowBackgroundColor (Light Aqua)
+    onSurface = Color(0xFF1D1D1F),
+    surfaceVariant = Color(0xFFE5E5EA),  // macOS control surface (Light Aqua)
+    onSurfaceVariant = Color(0xFF6E6E73), // macOS secondaryLabelColor (Light Aqua)
+    error = Color(0xFFFF3B30),           // macOS systemRed (Light Aqua)
     onError = Color(0xFFFFFFFF),
 )
 
@@ -43,7 +43,7 @@ fun TockslipTheme(
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
-        colorScheme = if (darkTheme) TockslipDarkColors else TockslipLightColors,
+        colorScheme = if (darkTheme) TockslipMacDarkColors else TockslipMacLightColors,
         content = content,
     )
 }
