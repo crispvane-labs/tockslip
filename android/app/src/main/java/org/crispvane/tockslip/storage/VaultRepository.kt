@@ -27,6 +27,8 @@ data class SlipRecord(
     val isNonUTF8Legacy: Boolean = false,
     val safUri: Uri? = null,
     val localFile: File? = null,
+    val knownOwnWriteHashes: Set<String> = setOf(diskSha256),
+    val lastLocalWriteMillis: Long = 0L,
 )
 
 data class SnapshotEntry(
@@ -86,9 +88,16 @@ class VaultRepository(private val context: Context) {
     suspend fun reloadSlipIfExternallyChanged(slip: SlipRecord): SlipRecord? = withContext(Dispatchers.IO) {
         val currentBytes = readCurrentBytes(slip) ?: return@withContext null
         val diskHash = TockslipNativeBridge.nativeSha256Hex(currentBytes)
-        if (diskHash == slip.diskSha256) return@withContext null
+        if (isStaleSafOwnRead(diskHash, currentBytes.size, slip, System.currentTimeMillis())) {
+            return@withContext null
+        }
         val (updatedText, isLegacy) = decodeUtf8Strictly(currentBytes)
-        slip.copy(content = updatedText, diskSha256 = diskHash, isNonUTF8Legacy = isLegacy)
+        slip.copy(
+            content = updatedText,
+            diskSha256 = diskHash,
+            isNonUTF8Legacy = isLegacy,
+            knownOwnWriteHashes = slip.knownOwnWriteHashes + diskHash,
+        )
     }
 
     suspend fun createOrSaveSlip(
@@ -138,12 +147,14 @@ class VaultRepository(private val context: Context) {
                 val created = writeNewFile(safUri, filename, bytes, newBodyUtf8, newHash, dateYmd)
                 SaveOutcome.Saved(created)
             } else {
-                // SHA-256 pre-write external cloud-sync collision check.
+                // SHA-256 pre-write external cloud-sync collision check, filtering out stale
+                // Google Drive SAF read-cache returns of our own earlier writes or empty settle streams.
                 val currentDiskBytes = readCurrentBytes(existing)
+                val nowMillis = System.currentTimeMillis()
                 if (currentDiskBytes != null) {
                     val diskHash = TockslipNativeBridge.nativeSha256Hex(currentDiskBytes)
-                    if (diskHash != existing.diskSha256) {
-                        val baseName = existing.relativeFilename.substringAfterLast("/")
+                    if (!isStaleSafOwnRead(diskHash, currentDiskBytes.size, existing, nowMillis)) {
+                        val baseName = stripExistingConflictSuffix(existing.relativeFilename.substringAfterLast("/"))
                         val conflictName = TockslipNativeBridge.nativeFormatConflictFilename(
                             originalFilename = baseName,
                             hour24 = now.hour,
@@ -160,6 +171,8 @@ class VaultRepository(private val context: Context) {
                     existing.copy(
                         content = newBodyUtf8,
                         diskSha256 = newHash,
+                        knownOwnWriteHashes = existing.knownOwnWriteHashes + newHash,
+                        lastLocalWriteMillis = System.currentTimeMillis(),
                     ),
                 )
             }
@@ -419,6 +432,8 @@ class VaultRepository(private val context: Context) {
                 diskSha256 = hash,
                 dateYmdInt = dateYmd,
                 safUri = created.uri,
+                knownOwnWriteHashes = setOf(hash),
+                lastLocalWriteMillis = System.currentTimeMillis(),
             )
         } else {
             val file = File(defaultVaultDir, filename)
@@ -430,6 +445,8 @@ class VaultRepository(private val context: Context) {
                 diskSha256 = hash,
                 dateYmdInt = dateYmd,
                 localFile = file,
+                knownOwnWriteHashes = setOf(hash),
+                lastLocalWriteMillis = System.currentTimeMillis(),
             )
         }
     }
@@ -451,6 +468,33 @@ class VaultRepository(private val context: Context) {
         private const val KEY_SAF_TREE_URI = "saf_tree_uri"
         private const val MAX_VISIBLE_DIRS = 256
         private const val MAX_SNAPSHOT_FILES = 100
+        internal const val SAF_EMPTY_SETTLE_WINDOW_MS = 30_000L
+        private val CONFLICT_SUFFIX_REGEX = Regex("(_conflict_\\d{2}_\\d{2}_\\d{2})+(\\.md)$", RegexOption.IGNORE_CASE)
+
+        /**
+         * Returns true when a SAF/disk read reflects our own write (either exact match, a stale
+         * Google Drive cache of an earlier write from this session, or a 0-byte settle stream
+         * immediately after creating/writing a SAF document) rather than a real external edit.
+         */
+        internal fun isStaleSafOwnRead(
+            diskHash: String,
+            diskByteCount: Int,
+            slip: SlipRecord,
+            nowMillis: Long,
+        ): Boolean {
+            if (diskHash == slip.diskSha256) return true
+            if (diskHash in slip.knownOwnWriteHashes) return true
+            if (slip.safUri != null && diskByteCount == 0 && slip.lastLocalWriteMillis > 0L) {
+                if ((nowMillis - slip.lastLocalWriteMillis) < SAF_EMPTY_SETTLE_WINDOW_MS) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal fun stripExistingConflictSuffix(filename: String): String {
+            return CONFLICT_SUFFIX_REGEX.replace(filename, "$2")
+        }
 
         internal fun decodeUtf8Strictly(bytes: ByteArray): Pair<String, Boolean> {
             return try {

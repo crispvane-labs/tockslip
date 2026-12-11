@@ -5,6 +5,7 @@ package org.crispvane.tockslip
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import org.crispvane.tockslip.storage.SlipRecord
 import org.crispvane.tockslip.storage.VaultRepository
 import org.crispvane.tockslip.ui.TockslipOfflineHelpCatalog
 import org.crispvane.tockslip.ui.enforcePlainTextNoVisualEmoji
@@ -100,5 +101,40 @@ class TockslipParityUnitTest {
         assertEquals(3, parsed.minute)
         assertEquals(20, parsed.second)
         assertEquals(42L, parsed.sequence)
+    }
+
+    @Test
+    fun stripExistingConflictSuffix_preventsRecursiveConflictStacking() {
+        assertEquals(
+            "2026_11_Dec_05_32_24_PM_25_hello-android.md",
+            VaultRepository.stripExistingConflictSuffix(
+                "2026_11_Dec_05_32_24_PM_25_hello-android_conflict_17_32_57_conflict_17_33_07.md",
+            ),
+        )
+        assertEquals(
+            "2026_11_Dec_05_33_21_PM_26_pixel-test-2.md",
+            VaultRepository.stripExistingConflictSuffix(
+                "2026_11_Dec_05_33_21_PM_26_pixel-test-2_conflict_17_33_28.md",
+            ),
+        )
+    }
+
+    @Test
+    fun isStaleSafOwnRead_ignoresOwnEarlierWritesAndDetectsRealExternalEdits() {
+        val slip = SlipRecord(
+            id = "test-id",
+            relativeFilename = "2026_11_Dec_05_32_24_PM_25_hello-android.md",
+            content = "Hello Pixel",
+            diskSha256 = "hash_v2",
+            dateYmdInt = 20261211,
+            knownOwnWriteHashes = setOf("hash_v1", "hash_v2"),
+            lastLocalWriteMillis = 10_000L,
+        )
+        // Exact match -> stale/own (no conflict)
+        assertTrue(VaultRepository.isStaleSafOwnRead("hash_v2", 11, slip, 15_000L))
+        // Stale Google Drive cache returning our own earlier write v1 -> no conflict!
+        assertTrue(VaultRepository.isStaleSafOwnRead("hash_v1", 6, slip, 15_000L))
+        // Genuine external edit from macOS (never written by this session) -> REAL conflict!
+        assertFalse(VaultRepository.isStaleSafOwnRead("hash_from_mac", 20, slip, 15_000L))
     }
 }

@@ -68,6 +68,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.crispvane.tockslip.core.TockslipNativeBridge
 import org.crispvane.tockslip.storage.DeleteOutcome
 import org.crispvane.tockslip.storage.SaveOutcome
@@ -108,6 +110,16 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     var focusTrigger by remember { mutableIntStateOf(0) }
     var autoSlugPendingForSlipId by remember { mutableStateOf<String?>(null) }
     var notSavedBanner by remember { mutableStateOf<String?>(null) }
+    val saveMutex = remember { Mutex() }
+    val latestEditorTextRef = remember { mutableStateOf("") }
+    val activeSlipRef = remember { mutableStateOf<SlipRecord?>(null) }
+
+    LaunchedEffect(editorValue.text) {
+        latestEditorTextRef.value = editorValue.text
+    }
+    LaunchedEffect(activeSlip) {
+        activeSlipRef.value = activeSlip
+    }
 
     var showSearchSheet by remember { mutableStateOf(false) }
     var showHelpSheet by remember { mutableStateOf(false) }
@@ -133,8 +145,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
 
     fun startNewBlankSlip() {
         activeSlip = null
+        activeSlipRef.value = null
         autoSlugPendingForSlipId = null
         editorValue = TextFieldValue("", TextRange.Zero)
+        latestEditorTextRef.value = ""
         notSavedBanner = null
         focusTrigger += 1
     }
@@ -189,36 +203,47 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         }
     }
 
-    // Debounced auto-save preserving zero ghost files, O(1) memory update & SHA-256 conflict safety.
-    LaunchedEffect(editorValue.text, activeSlip?.id) {
-        val body = editorValue.text
-        if (body.isEmpty() && activeSlip == null) return@LaunchedEffect
-        delay(600)
-        val wasNew = activeSlip == null
-        val outcome = repository.createOrSaveSlip(
-            existing = activeSlip,
-            newBodyUtf8 = body,
-            existingFilenames = slips.map { it.relativeFilename },
-        )
-        when (outcome) {
-            is SaveOutcome.Saved -> {
-                val prevId = activeSlip?.id
-                activeSlip = outcome.slip
-                if (wasNew) {
-                    autoSlugPendingForSlipId = outcome.slip.id
-                }
-                notSavedBanner = null
-                upsertSlipInMemory(outcome.slip, previousId = prevId)
-            }
-            is SaveOutcome.ConflictForked -> {
-                activeSlip = outcome.forkedSlip
-                autoSlugPendingForSlipId = null
-                notSavedBanner = "External sync change detected. Saved conflict fork: ${outcome.forkedSlip.relativeFilename}"
-                upsertSlipInMemory(outcome.forkedSlip)
-            }
-            is SaveOutcome.FailedNotSaved -> {
-                if (outcome.emergencyBackupPath.isNotEmpty()) {
-                    notSavedBanner = "NOT SAVED: ${outcome.reason} (Emergency backup: ${outcome.emergencyBackupPath})"
+    // Debounced trigger that dispatches into a non-cancelling Mutex save coordinator so
+    // an in-flight Google Drive SAF createFile() is never cancelled or duplicated on fast typing.
+    LaunchedEffect(editorValue.text) {
+        val bodySnapshot = editorValue.text
+        if (bodySnapshot.isEmpty() && activeSlipRef.value == null) return@LaunchedEffect
+        delay(if (safActive) 1200L else 600L)
+        scope.launch {
+            saveMutex.withLock {
+                val currentSlip = activeSlipRef.value
+                val latestBody = latestEditorTextRef.value
+                if (latestBody.isEmpty() && currentSlip == null) return@withLock
+                if (currentSlip != null && currentSlip.content == latestBody) return@withLock
+                val wasNew = currentSlip == null
+                val outcome = repository.createOrSaveSlip(
+                    existing = currentSlip,
+                    newBodyUtf8 = latestBody,
+                    existingFilenames = slips.map { it.relativeFilename },
+                )
+                when (outcome) {
+                    is SaveOutcome.Saved -> {
+                        val prevId = currentSlip?.id
+                        activeSlipRef.value = outcome.slip
+                        activeSlip = outcome.slip
+                        if (wasNew) {
+                            autoSlugPendingForSlipId = outcome.slip.id
+                        }
+                        notSavedBanner = null
+                        upsertSlipInMemory(outcome.slip, previousId = prevId)
+                    }
+                    is SaveOutcome.ConflictForked -> {
+                        activeSlipRef.value = outcome.forkedSlip
+                        activeSlip = outcome.forkedSlip
+                        autoSlugPendingForSlipId = null
+                        notSavedBanner = "External sync change detected. Saved conflict fork: ${outcome.forkedSlip.relativeFilename}"
+                        upsertSlipInMemory(outcome.forkedSlip)
+                    }
+                    is SaveOutcome.FailedNotSaved -> {
+                        if (outcome.emergencyBackupPath.isNotEmpty()) {
+                            notSavedBanner = "NOT SAVED: ${outcome.reason} (Emergency backup: ${outcome.emergencyBackupPath})"
+                        }
+                    }
                 }
             }
         }
@@ -226,33 +251,41 @@ private fun TockslipRootScreen(repository: VaultRepository) {
 
     // One-time 1.5 s session auto-slug refinement strictly bounded to <= 98 UTF-8 bytes by Rust core.
     LaunchedEffect(editorValue.text, autoSlugPendingForSlipId) {
-        val current = activeSlip ?: return@LaunchedEffect
-        if (autoSlugPendingForSlipId != current.id) return@LaunchedEffect
+        val pendingId = autoSlugPendingForSlipId ?: return@LaunchedEffect
         val line1 = editorValue.text.lineSequence().firstOrNull().orEmpty()
         if (line1.isBlank()) return@LaunchedEffect
         delay(1500)
-        val currentBase = current.relativeFilename.substringAfterLast("/")
-        val parsed = parseTimestampAndSeqComponents(currentBase) ?: return@LaunchedEffect
-        val refinedName = TockslipNativeBridge.nativeFormatFilename(
-            year = parsed.year,
-            month = parsed.month,
-            day = parsed.day,
-            hour24 = parsed.hour24,
-            minute = parsed.minute,
-            second = parsed.second,
-            sequenceNum = parsed.sequence,
-            rawLine1 = line1,
-        )
-        if (refinedName.isBlank() || refinedName == currentBase) {
-            autoSlugPendingForSlipId = null
-            return@LaunchedEffect
-        }
-        val renamed = repository.renameSlip(current, refinedName)
-        if (renamed != null) {
-            val prevId = current.id
-            activeSlip = renamed
-            autoSlugPendingForSlipId = null
-            upsertSlipInMemory(renamed, previousId = prevId)
+        scope.launch {
+            saveMutex.withLock {
+                val current = activeSlipRef.value ?: return@withLock
+                if (autoSlugPendingForSlipId != current.id || pendingId != current.id) return@withLock
+                val currentBase = current.relativeFilename.substringAfterLast("/")
+                val parsed = parseTimestampAndSeqComponents(currentBase) ?: return@withLock
+                val latestLine1 = latestEditorTextRef.value.lineSequence().firstOrNull().orEmpty()
+                if (latestLine1.isBlank()) return@withLock
+                val refinedName = TockslipNativeBridge.nativeFormatFilename(
+                    year = parsed.year,
+                    month = parsed.month,
+                    day = parsed.day,
+                    hour24 = parsed.hour24,
+                    minute = parsed.minute,
+                    second = parsed.second,
+                    sequenceNum = parsed.sequence,
+                    rawLine1 = latestLine1,
+                )
+                if (refinedName.isBlank() || refinedName == currentBase) {
+                    autoSlugPendingForSlipId = null
+                    return@withLock
+                }
+                val renamed = repository.renameSlip(current, refinedName)
+                if (renamed != null) {
+                    val prevId = current.id
+                    activeSlipRef.value = renamed
+                    activeSlip = renamed
+                    autoSlugPendingForSlipId = null
+                    upsertSlipInMemory(renamed, previousId = prevId)
+                }
+            }
         }
     }
 
@@ -460,8 +493,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                 onQueryChange = { searchQuery = it },
                 slips = filteredSlips,
                 onSelectSlip = { selected ->
+                    activeSlipRef.value = selected
                     activeSlip = selected
                     autoSlugPendingForSlipId = null
+                    latestEditorTextRef.value = selected.content
                     editorValue = TextFieldValue(selected.content, TextRange(selected.content.length))
                     notSavedBanner = if (selected.isNonUTF8Legacy) {
                         "READ-ONLY LEGACY FILE: Non-UTF-8 encoding detected; in-place overwrite disabled."
@@ -482,8 +517,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                     scope.launch {
                         val restored = repository.readSnapshot(entry)
                         if (restored != null) {
+                            activeSlipRef.value = null
                             activeSlip = null
                             autoSlugPendingForSlipId = null
+                            latestEditorTextRef.value = restored
                             editorValue = TextFieldValue(restored, TextRange(restored.length))
                             notSavedBanner = null
                         }
@@ -520,12 +557,15 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         val sanitized = TockslipNativeBridge.nativeSanitizeSlug(renameDraft)
                         if (sanitized.isNotBlank()) {
                             scope.launch {
-                                val renamed = repository.renameSlip(target, "$sanitized.md")
-                                if (renamed != null) {
-                                    val prevId = target.id
-                                    activeSlip = renamed
-                                    autoSlugPendingForSlipId = null
-                                    upsertSlipInMemory(renamed, previousId = prevId)
+                                saveMutex.withLock {
+                                    val renamed = repository.renameSlip(target, "$sanitized.md")
+                                    if (renamed != null) {
+                                        val prevId = target.id
+                                        activeSlipRef.value = renamed
+                                        activeSlip = renamed
+                                        autoSlugPendingForSlipId = null
+                                        upsertSlipInMemory(renamed, previousId = prevId)
+                                    }
                                 }
                             }
                         }
@@ -555,13 +595,15 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                     onClick = {
                         showDeleteConfirm = false
                         scope.launch {
-                            when (val res = repository.deleteSlipSafely(target)) {
-                                is DeleteOutcome.Deleted -> {
-                                    removeSlipInMemory(target.id)
-                                    startNewBlankSlip()
-                                }
-                                is DeleteOutcome.Failed -> {
-                                    notSavedBanner = "DELETE FAILED: ${res.reason}"
+                            saveMutex.withLock {
+                                when (val res = repository.deleteSlipSafely(target)) {
+                                    is DeleteOutcome.Deleted -> {
+                                        removeSlipInMemory(target.id)
+                                        startNewBlankSlip()
+                                    }
+                                    is DeleteOutcome.Failed -> {
+                                        notSavedBanner = "DELETE FAILED: ${res.reason}"
+                                    }
                                 }
                             }
                         }
