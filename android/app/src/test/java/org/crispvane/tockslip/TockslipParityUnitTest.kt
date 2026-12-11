@@ -3,10 +3,16 @@
 
 package org.crispvane.tockslip
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.crispvane.tockslip.storage.VaultRepository
 import org.crispvane.tockslip.ui.TockslipOfflineHelpCatalog
+import org.crispvane.tockslip.ui.enforcePlainTextNoVisualEmoji
+import org.crispvane.tockslip.ui.insertPlainTextAtSelection
 import org.crispvane.tockslip.ui.sanitizePlainPaste
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,10 +54,51 @@ class TockslipParityUnitTest {
     }
 
     @Test
+    fun enforcePlainTextNoVisualEmoji_keepsAsciiEmoticonsAndCjkWhileStrippingVisualEmoji() {
+        val asciiAndCjk = "# Note :) :-D <3 圖書館編目筆記 #koha"
+        assertEquals(asciiAndCjk, enforcePlainTextNoVisualEmoji(asciiAndCjk))
+
+        val withVisualEmoji = "Hello \uD83D\uDE80 world \uD83D\uDE00 \u2764\uFE0F \uD83D\uDC4D\uD83C\uDFFD :) 中文"
+        assertEquals("Hello  world    :) 中文", enforcePlainTextNoVisualEmoji(withVisualEmoji))
+    }
+
+    @Test
+    fun decodeUtf8Strictly_flagsInvalidNonUtf8LegacyBytesReadOnly() {
+        val (validText, validLegacy) = VaultRepository.decodeUtf8Strictly("Plain UTF-8 筆記".toByteArray())
+        assertEquals("Plain UTF-8 筆記", validText)
+        assertFalse(validLegacy)
+
+        val invalidBytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x41)
+        val (_, isLegacy) = VaultRepository.decodeUtf8Strictly(invalidBytes)
+        assertTrue(isLegacy)
+    }
+
+    @Test
     fun offlineHelpCatalog_containsAllThirteenMacParityOperators() {
         assertEquals(13, TockslipOfflineHelpCatalog.size)
         assertTrue(TockslipOfflineHelpCatalog.all {
             it.category.isNotBlank() && it.syntax.isNotBlank() && it.behavior.isNotBlank() && it.example.isNotBlank()
         })
+    }
+
+    @Test
+    fun insertPlainTextAtSelection_insertsAtCursorAndStripsVisualEmoji() {
+        val initial = TextFieldValue(text = "Hello world", selection = TextRange(5, 5))
+        val result = insertPlainTextAtSelection(initial, " plain \uD83D\uDE80 :)")
+        assertEquals("Hello plain  :) world", result.text)
+        assertEquals(TextRange(15, 15), result.selection)
+    }
+
+    @Test
+    fun parseTimestampAndSeqComponents_parses12HourTo24HourCorrectly() {
+        val parsed = parseTimestampAndSeqComponents("2026_11_Dec_05_03_20_PM_42_initial.md")
+        assertNotNull(parsed)
+        assertEquals(2026, parsed!!.year)
+        assertEquals(12, parsed.month)
+        assertEquals(11, parsed.day)
+        assertEquals(17, parsed.hour24)
+        assertEquals(3, parsed.minute)
+        assertEquals(20, parsed.second)
+        assertEquals(42L, parsed.sequence)
     }
 }

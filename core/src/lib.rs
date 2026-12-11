@@ -14,6 +14,7 @@ pub mod sha256;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 
 fn cstr_to_str<'a>(ptr: *const c_char) -> &'a str {
@@ -33,8 +34,11 @@ fn string_to_c_char(s: String) -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn tockslip_sanitize_slug(raw_line1: *const c_char) -> *mut c_char {
-    let input = cstr_to_str(raw_line1);
-    string_to_c_char(filename::sanitize_line1_slug(input))
+    catch_unwind(AssertUnwindSafe(|| {
+        let input = cstr_to_str(raw_line1);
+        string_to_c_char(filename::sanitize_line1_slug(input))
+    }))
+    .unwrap_or_else(|_| string_to_c_char(String::new()))
 }
 
 #[no_mangle]
@@ -48,18 +52,21 @@ pub extern "C" fn tockslip_format_filename(
     sequence_num: u64,
     raw_line1: *const c_char,
 ) -> *mut c_char {
-    let line1 = cstr_to_str(raw_line1);
-    let formatted = filename::format_slip_filename(
-        year,
-        month,
-        day,
-        hour24,
-        minute,
-        second,
-        sequence_num,
-        line1,
-    );
-    string_to_c_char(formatted)
+    catch_unwind(AssertUnwindSafe(|| {
+        let line1 = cstr_to_str(raw_line1);
+        let formatted = filename::format_slip_filename(
+            year,
+            month,
+            day,
+            hour24,
+            minute,
+            second,
+            sequence_num,
+            line1,
+        );
+        string_to_c_char(formatted)
+    }))
+    .unwrap_or_else(|_| string_to_c_char(String::new()))
 }
 
 #[no_mangle]
@@ -69,26 +76,35 @@ pub extern "C" fn tockslip_format_conflict_filename(
     minute: u32,
     second: u32,
 ) -> *mut c_char {
-    let orig = cstr_to_str(original_filename);
-    let formatted = filename::format_conflict_filename(orig, hour24, minute, second);
-    string_to_c_char(formatted)
+    catch_unwind(AssertUnwindSafe(|| {
+        let orig = cstr_to_str(original_filename);
+        let formatted = filename::format_conflict_filename(orig, hour24, minute, second);
+        string_to_c_char(formatted)
+    }))
+    .unwrap_or_else(|_| string_to_c_char(String::new()))
 }
 
 #[no_mangle]
 pub extern "C" fn tockslip_next_sequence_index(newline_separated_filenames: *const c_char) -> u64 {
-    let raw = cstr_to_str(newline_separated_filenames);
-    filename::next_sequence_index(raw.lines().filter(|l| !l.trim().is_empty()))
+    catch_unwind(AssertUnwindSafe(|| {
+        let raw = cstr_to_str(newline_separated_filenames);
+        filename::next_sequence_index(raw.lines().filter(|l| !l.trim().is_empty()))
+    }))
+    .unwrap_or(1)
 }
 
 #[no_mangle]
 pub extern "C" fn tockslip_sha256_hex(data: *const u8, len: usize) -> *mut c_char {
-    let bytes: &[u8] = if data.is_null() || len == 0 {
-        &[]
-    } else {
-        // SAFETY: Caller passes valid byte slice of length `len`.
-        unsafe { slice::from_raw_parts(data, len) }
-    };
-    string_to_c_char(sha256::sha256_hex(bytes))
+    catch_unwind(AssertUnwindSafe(|| {
+        let bytes: &[u8] = if data.is_null() || len == 0 {
+            &[]
+        } else {
+            // SAFETY: Caller passes valid byte slice of length `len`.
+            unsafe { slice::from_raw_parts(data, len) }
+        };
+        string_to_c_char(sha256::sha256_hex(bytes))
+    }))
+    .unwrap_or_else(|_| string_to_c_char(String::new()))
 }
 
 #[no_mangle]
@@ -98,38 +114,46 @@ pub extern "C" fn tockslip_matches_query(
     date_ymd_int: i32,
     body_utf8: *const c_char,
 ) -> bool {
-    let q = cstr_to_str(query);
-    let fname = cstr_to_str(relative_filename);
-    let body = cstr_to_str(body_utf8);
-    search::matches_boolean_query(q, fname, date_ymd_int, body)
+    catch_unwind(AssertUnwindSafe(|| {
+        let q = cstr_to_str(query);
+        let fname = cstr_to_str(relative_filename);
+        let body = cstr_to_str(body_utf8);
+        search::matches_boolean_query(q, fname, date_ymd_int, body)
+    }))
+    .unwrap_or(false)
 }
 
 #[no_mangle]
 pub extern "C" fn tockslip_extract_atx_headers_json(markdown_utf8: *const c_char) -> *mut c_char {
-    let md = cstr_to_str(markdown_utf8);
-    let headers = lexer::extract_atx_headers(md);
-    let mut json = String::from("[");
-    for (idx, h) in headers.iter().enumerate() {
-        if idx > 0 {
-            json.push(',');
+    catch_unwind(AssertUnwindSafe(|| {
+        let md = cstr_to_str(markdown_utf8);
+        let headers = lexer::extract_atx_headers(md);
+        let mut json = String::from("[");
+        for (idx, h) in headers.iter().enumerate() {
+            if idx > 0 {
+                json.push(',');
+            }
+            json.push_str(&format!(
+                "{{\"level\":{},\"byte_start\":{},\"byte_end\":{}}}",
+                h.level, h.byte_start, h.byte_end
+            ));
         }
-        json.push_str(&format!(
-            "{{\"level\":{},\"byte_start\":{},\"byte_end\":{}}}",
-            h.level, h.byte_start, h.byte_end
-        ));
-    }
-    json.push(']');
-    string_to_c_char(json)
+        json.push(']');
+        string_to_c_char(json)
+    }))
+    .unwrap_or_else(|_| string_to_c_char(String::from("[]")))
 }
 
 #[no_mangle]
 pub extern "C" fn tockslip_free_string(ptr: *mut c_char) {
-    if !ptr.is_null() {
-        // SAFETY: Pointer was allocated via `CString::into_raw` in this library.
-        unsafe {
-            drop(CString::from_raw(ptr));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            // SAFETY: Pointer was allocated via `CString::into_raw` in this library.
+            unsafe {
+                drop(CString::from_raw(ptr));
+            }
         }
-    }
+    }));
 }
 
 #[cfg(test)]

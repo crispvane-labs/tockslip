@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.crispvane.tockslip.core.TockslipNativeBridge
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -22,6 +24,7 @@ data class SlipRecord(
     val content: String,
     val diskSha256: String,
     val dateYmdInt: Int,
+    val isNonUTF8Legacy: Boolean = false,
     val safUri: Uri? = null,
     val localFile: File? = null,
 )
@@ -84,8 +87,8 @@ class VaultRepository(private val context: Context) {
         val currentBytes = readCurrentBytes(slip) ?: return@withContext null
         val diskHash = TockslipNativeBridge.nativeSha256Hex(currentBytes)
         if (diskHash == slip.diskSha256) return@withContext null
-        val updatedText = currentBytes.toString(StandardCharsets.UTF_8)
-        slip.copy(content = updatedText, diskSha256 = diskHash)
+        val (updatedText, isLegacy) = decodeUtf8Strictly(currentBytes)
+        slip.copy(content = updatedText, diskSha256 = diskHash, isNonUTF8Legacy = isLegacy)
     }
 
     suspend fun createOrSaveSlip(
@@ -98,6 +101,15 @@ class VaultRepository(private val context: Context) {
             return@withContext SaveOutcome.FailedNotSaved(
                 reason = "Empty buffer ignored (zero ghost files invariant).",
                 emergencyBackupPath = "",
+            )
+        }
+
+        // Never overwrite legacy non-UTF-8 files in place (macOS v0.1.0 parity invariant).
+        if (existing != null && existing.isNonUTF8Legacy) {
+            val backup = writeEmergencySnapshot(existing.relativeFilename, newBodyUtf8)
+            return@withContext SaveOutcome.FailedNotSaved(
+                reason = "Legacy non-UTF-8 file is read-only to prevent encoding corruption.",
+                emergencyBackupPath = backup.name,
             )
         }
 
@@ -266,8 +278,35 @@ class VaultRepository(private val context: Context) {
         val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
         val safeBase = filename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48)
         val snap = File(snapshotsDir, "${stamp}_${safeBase}.md")
-        snap.writeText(content, StandardCharsets.UTF_8)
+        atomicWriteBytes(snap, content.toByteArray(StandardCharsets.UTF_8))
+        pruneOldSnapshots(MAX_SNAPSHOT_FILES)
         return snap
+    }
+
+    private fun pruneOldSnapshots(maxKeep: Int) {
+        val all = snapshotsDir.listFiles { f -> f.isFile && f.name.endsWith(".md") }
+            .orEmpty()
+            .sortedByDescending { it.lastModified() }
+        if (all.size > maxKeep) {
+            for (old in all.drop(maxKeep)) {
+                runCatching { old.delete() }
+            }
+        }
+    }
+
+    private fun atomicWriteBytes(target: File, bytes: ByteArray) {
+        val parent = target.parentFile ?: defaultVaultDir
+        parent.mkdirs()
+        val tmp = File(parent, ".${target.name}.tmp")
+        tmp.outputStream().use { out ->
+            out.write(bytes)
+            out.flush()
+            runCatching { out.fd.sync() }
+        }
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(bytes)
+            runCatching { tmp.delete() }
+        }
     }
 
     private fun listPrivateSlipsRecursive(): List<SlipRecord> {
@@ -289,7 +328,7 @@ class VaultRepository(private val context: Context) {
                     val relPath = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
                     runCatching {
                         val bytes = child.readBytes()
-                        val text = bytes.toString(StandardCharsets.UTF_8)
+                        val (text, isLegacy) = decodeUtf8Strictly(bytes)
                         val hash = TockslipNativeBridge.nativeSha256Hex(bytes)
                         records.add(
                             child.lastModified() to SlipRecord(
@@ -298,6 +337,7 @@ class VaultRepository(private val context: Context) {
                                 content = text,
                                 diskSha256 = hash,
                                 dateYmdInt = parseDateYmdFromFilename(name),
+                                isNonUTF8Legacy = isLegacy,
                                 localFile = child,
                             ),
                         )
@@ -329,7 +369,7 @@ class VaultRepository(private val context: Context) {
                     runCatching {
                         val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() }
                             ?: ByteArray(0)
-                        val text = bytes.toString(StandardCharsets.UTF_8)
+                        val (text, isLegacy) = decodeUtf8Strictly(bytes)
                         val hash = TockslipNativeBridge.nativeSha256Hex(bytes)
                         records.add(
                             doc.lastModified() to SlipRecord(
@@ -338,6 +378,7 @@ class VaultRepository(private val context: Context) {
                                 content = text,
                                 diskSha256 = hash,
                                 dateYmdInt = parseDateYmdFromFilename(name),
+                                isNonUTF8Legacy = isLegacy,
                                 safUri = doc.uri,
                             ),
                         )
@@ -381,7 +422,7 @@ class VaultRepository(private val context: Context) {
             )
         } else {
             val file = File(defaultVaultDir, filename)
-            file.writeBytes(bytes)
+            atomicWriteBytes(file, bytes)
             return SlipRecord(
                 id = file.name,
                 relativeFilename = file.name,
@@ -400,7 +441,7 @@ class VaultRepository(private val context: Context) {
                     ?: error("Could not write to SAF document ${slip.relativeFilename}")
             }
             slip.localFile != null -> {
-                slip.localFile.writeBytes(bytes)
+                atomicWriteBytes(slip.localFile, bytes)
             }
             else -> error("Slip has neither SAF URI nor local file backing")
         }
@@ -409,6 +450,19 @@ class VaultRepository(private val context: Context) {
     companion object {
         private const val KEY_SAF_TREE_URI = "saf_tree_uri"
         private const val MAX_VISIBLE_DIRS = 256
+        private const val MAX_SNAPSHOT_FILES = 100
+
+        internal fun decodeUtf8Strictly(bytes: ByteArray): Pair<String, Boolean> {
+            return try {
+                val decoder = StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                decoder.decode(ByteBuffer.wrap(bytes)).toString() to false
+            } catch (_: Throwable) {
+                String(bytes, StandardCharsets.ISO_8859_1) to true
+            }
+        }
 
         internal fun parseDateYmdFromFilename(filename: String): Int {
             // Matches YYYY_DD_MMM_... (e.g., 2026_11_Dec_...)

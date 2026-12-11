@@ -58,8 +58,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -77,6 +79,7 @@ import org.crispvane.tockslip.ui.MasterSearchSheetContent
 import org.crispvane.tockslip.ui.OfflineHelpSheetContent
 import org.crispvane.tockslip.ui.SnapshotRecoverySheetContent
 import org.crispvane.tockslip.ui.TockslipTheme
+import org.crispvane.tockslip.ui.insertPlainTextAtSelection
 import org.crispvane.tockslip.ui.readClipboardAsPlainUtf8
 
 class MainActivity : ComponentActivity() {
@@ -101,7 +104,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     var slips by remember { mutableStateOf<List<SlipRecord>>(emptyList()) }
     var snapshots by remember { mutableStateOf<List<SnapshotEntry>>(emptyList()) }
     var activeSlip by remember { mutableStateOf<SlipRecord?>(null) }
-    var editorText by remember { mutableStateOf("") }
+    var editorValue by remember { mutableStateOf(TextFieldValue("", TextRange.Zero)) }
     var focusTrigger by remember { mutableIntStateOf(0) }
     var autoSlugPendingForSlipId by remember { mutableStateOf<String?>(null) }
     var notSavedBanner by remember { mutableStateOf<String?>(null) }
@@ -119,10 +122,19 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     var searchQuery by remember { mutableStateOf("") }
     var safActive by remember { mutableStateOf(repository.getSafTreeUri() != null) }
 
+    fun upsertSlipInMemory(updated: SlipRecord, previousId: String? = null) {
+        val filtered = slips.filterNot { it.id == updated.id || (previousId != null && it.id == previousId) }
+        slips = listOf(updated) + filtered
+    }
+
+    fun removeSlipInMemory(targetId: String) {
+        slips = slips.filterNot { it.id == targetId }
+    }
+
     fun startNewBlankSlip() {
         activeSlip = null
         autoSlugPendingForSlipId = null
-        editorText = ""
+        editorValue = TextFieldValue("", TextRange.Zero)
         notSavedBanner = null
         focusTrigger += 1
     }
@@ -142,7 +154,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
 
     fun pastePlainFromClipboard() {
         val plain = readClipboardAsPlainUtf8(context) ?: return
-        editorText = if (editorText.isEmpty()) plain else "$editorText$plain"
+        editorValue = insertPlainTextAtSelection(editorValue, plain)
     }
 
     val safLauncher = rememberLauncherForActivityResult(
@@ -167,40 +179,42 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         scope.launch {
             slips = repository.listSlips()
             val current = activeSlip
-            if (current != null && editorText == current.content) {
+            if (current != null && editorValue.text == current.content) {
                 val updated = repository.reloadSlipIfExternallyChanged(current)
                 if (updated != null) {
                     activeSlip = updated
-                    editorText = updated.content
+                    editorValue = TextFieldValue(updated.content, TextRange(updated.content.length))
                 }
             }
         }
     }
 
-    // Debounced auto-save preserving zero ghost files & SHA-256 conflict safety.
-    LaunchedEffect(editorText, activeSlip?.id) {
-        if (editorText.isEmpty() && activeSlip == null) return@LaunchedEffect
+    // Debounced auto-save preserving zero ghost files, O(1) memory update & SHA-256 conflict safety.
+    LaunchedEffect(editorValue.text, activeSlip?.id) {
+        val body = editorValue.text
+        if (body.isEmpty() && activeSlip == null) return@LaunchedEffect
         delay(600)
         val wasNew = activeSlip == null
         val outcome = repository.createOrSaveSlip(
             existing = activeSlip,
-            newBodyUtf8 = editorText,
+            newBodyUtf8 = body,
             existingFilenames = slips.map { it.relativeFilename },
         )
         when (outcome) {
             is SaveOutcome.Saved -> {
+                val prevId = activeSlip?.id
                 activeSlip = outcome.slip
                 if (wasNew) {
                     autoSlugPendingForSlipId = outcome.slip.id
                 }
                 notSavedBanner = null
-                slips = repository.listSlips()
+                upsertSlipInMemory(outcome.slip, previousId = prevId)
             }
             is SaveOutcome.ConflictForked -> {
                 activeSlip = outcome.forkedSlip
                 autoSlugPendingForSlipId = null
                 notSavedBanner = "External sync change detected. Saved conflict fork: ${outcome.forkedSlip.relativeFilename}"
-                slips = repository.listSlips()
+                upsertSlipInMemory(outcome.forkedSlip)
             }
             is SaveOutcome.FailedNotSaved -> {
                 if (outcome.emergencyBackupPath.isNotEmpty()) {
@@ -210,23 +224,35 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         }
     }
 
-    // One-time 1.5 s session auto-slug refinement for newly created slips without blurring focus.
-    LaunchedEffect(editorText, autoSlugPendingForSlipId) {
+    // One-time 1.5 s session auto-slug refinement strictly bounded to <= 98 UTF-8 bytes by Rust core.
+    LaunchedEffect(editorValue.text, autoSlugPendingForSlipId) {
         val current = activeSlip ?: return@LaunchedEffect
         if (autoSlugPendingForSlipId != current.id) return@LaunchedEffect
-        val line1 = editorText.lineSequence().firstOrNull().orEmpty()
+        val line1 = editorValue.text.lineSequence().firstOrNull().orEmpty()
         if (line1.isBlank()) return@LaunchedEffect
         delay(1500)
-        val slug = TockslipNativeBridge.nativeSanitizeSlug(line1)
-        if (slug.isBlank()) return@LaunchedEffect
         val currentBase = current.relativeFilename.substringAfterLast("/")
-        val prefix = extractTimestampAndSeqPrefix(currentBase) ?: return@LaunchedEffect
-        val refinedName = "${prefix}_${slug}.md"
+        val parsed = parseTimestampAndSeqComponents(currentBase) ?: return@LaunchedEffect
+        val refinedName = TockslipNativeBridge.nativeFormatFilename(
+            year = parsed.year,
+            month = parsed.month,
+            day = parsed.day,
+            hour24 = parsed.hour24,
+            minute = parsed.minute,
+            second = parsed.second,
+            sequenceNum = parsed.sequence,
+            rawLine1 = line1,
+        )
+        if (refinedName.isBlank() || refinedName == currentBase) {
+            autoSlugPendingForSlipId = null
+            return@LaunchedEffect
+        }
         val renamed = repository.renameSlip(current, refinedName)
         if (renamed != null) {
+            val prevId = current.id
             activeSlip = renamed
             autoSlugPendingForSlipId = null
-            slips = repository.listSlips()
+            upsertSlipInMemory(renamed, previousId = prevId)
         }
     }
 
@@ -234,10 +260,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     LaunchedEffect(activeSlip?.id) {
         while (true) {
             delay(5 * 60 * 1000L)
-            if (editorText.isNotEmpty()) {
+            if (editorValue.text.isNotEmpty()) {
                 repository.writeRollingSnapshot(
                     filename = activeSlip?.relativeFilename ?: "draft.md",
-                    content = editorText,
+                    content = editorValue.text,
                 )
             }
         }
@@ -260,8 +286,8 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         }
     }
 
-    val inNoteMatchCount = remember(editorText, inNoteFindQuery) {
-        if (inNoteFindQuery.isEmpty()) 0 else countLiteralOccurrences(editorText, inNoteFindQuery)
+    val inNoteMatchCount = remember(editorValue.text, inNoteFindQuery) {
+        if (inNoteFindQuery.isEmpty()) 0 else countLiteralOccurrences(editorValue.text, inNoteFindQuery)
     }
 
     Scaffold(
@@ -291,7 +317,8 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                             openRenameDialog()
                             true
                         }
-                        event.key == Key.Backspace && activeSlip != null -> {
+                        // Use Ctrl+Shift+Backspace so standard Ctrl+Backspace deletes the previous word.
+                        event.key == Key.Backspace && event.isShiftPressed && activeSlip != null -> {
                             showDeleteConfirm = true
                             true
                         }
@@ -419,8 +446,8 @@ private fun TockslipRootScreen(repository: VaultRepository) {
         },
     ) { innerPadding ->
         InertMarkdownEditor(
-            text = editorText,
-            onTextChange = { editorText = it },
+            value = editorValue,
+            onValueChange = { editorValue = it },
             focusTrigger = focusTrigger,
             modifier = Modifier.padding(innerPadding),
         )
@@ -435,8 +462,12 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                 onSelectSlip = { selected ->
                     activeSlip = selected
                     autoSlugPendingForSlipId = null
-                    editorText = selected.content
-                    notSavedBanner = null
+                    editorValue = TextFieldValue(selected.content, TextRange(selected.content.length))
+                    notSavedBanner = if (selected.isNonUTF8Legacy) {
+                        "READ-ONLY LEGACY FILE: Non-UTF-8 encoding detected; in-place overwrite disabled."
+                    } else {
+                        null
+                    }
                     showSearchSheet = false
                 },
             )
@@ -453,7 +484,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         if (restored != null) {
                             activeSlip = null
                             autoSlugPendingForSlipId = null
-                            editorText = restored
+                            editorValue = TextFieldValue(restored, TextRange(restored.length))
                             notSavedBanner = null
                         }
                         showSnapshotsSheet = false
@@ -491,9 +522,10 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                             scope.launch {
                                 val renamed = repository.renameSlip(target, "$sanitized.md")
                                 if (renamed != null) {
+                                    val prevId = target.id
                                     activeSlip = renamed
                                     autoSlugPendingForSlipId = null
-                                    slips = repository.listSlips()
+                                    upsertSlipInMemory(renamed, previousId = prevId)
                                 }
                             }
                         }
@@ -525,8 +557,8 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         scope.launch {
                             when (val res = repository.deleteSlipSafely(target)) {
                                 is DeleteOutcome.Deleted -> {
+                                    removeSlipInMemory(target.id)
                                     startNewBlankSlip()
-                                    slips = repository.listSlips()
                                 }
                                 is DeleteOutcome.Failed -> {
                                     notSavedBanner = "DELETE FAILED: ${res.reason}"
@@ -547,12 +579,52 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     }
 }
 
-private fun extractTimestampAndSeqPrefix(baseFilename: String): String? {
-    // Matches YYYY_DD_MMM_HH_mm_ss_AM_<N> (8 underscore-separated segments)
+internal data class SlipTimestampComponents(
+    val year: Int,
+    val month: Int,
+    val day: Int,
+    val hour24: Int,
+    val minute: Int,
+    val second: Int,
+    val sequence: Long,
+)
+
+internal fun parseTimestampAndSeqComponents(baseFilename: String): SlipTimestampComponents? {
+    // Matches YYYY_DD_MMM_HH_mm_ss_AM_<N>[_slug].md
     val stem = baseFilename.removeSuffix(".md")
     val parts = stem.split("_")
     if (parts.size < 8) return null
-    return parts.take(8).joinToString("_")
+    val year = parts[0].toIntOrNull() ?: return null
+    val day = parts[1].toIntOrNull() ?: return null
+    val month = when (parts[2].lowercase()) {
+        "jan" -> 1
+        "feb" -> 2
+        "mar" -> 3
+        "apr" -> 4
+        "may" -> 5
+        "jun" -> 6
+        "jul" -> 7
+        "aug" -> 8
+        "sep" -> 9
+        "oct" -> 10
+        "nov" -> 11
+        "dec" -> 12
+        else -> return null
+    }
+    val hour12 = parts[3].toIntOrNull() ?: return null
+    val minute = parts[4].toIntOrNull() ?: return null
+    val second = parts[5].toIntOrNull() ?: return null
+    val ampm = parts[6].uppercase()
+    val hour24 = when {
+        ampm == "AM" && hour12 == 12 -> 0
+        ampm == "AM" && hour12 in 1..11 -> hour12
+        ampm == "PM" && hour12 == 12 -> 12
+        ampm == "PM" && hour12 in 1..11 -> hour12 + 12
+        else -> return null
+    }
+    val seq = parts[7].toLongOrNull() ?: return null
+    if (day !in 1..31 || minute !in 0..59 || second !in 0..59 || seq <= 0L) return null
+    return SlipTimestampComponents(year, month, day, hour24, minute, second, seq)
 }
 
 internal fun countLiteralOccurrences(haystack: String, needle: String): Int {
