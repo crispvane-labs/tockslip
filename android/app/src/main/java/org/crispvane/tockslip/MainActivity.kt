@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +26,16 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -126,6 +132,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
     var showSnapshotsSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
 
     var showInNoteFindBar by remember { mutableStateOf(false) }
@@ -371,7 +378,7 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -389,7 +396,87 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                         text = if (safActive) "SAF Folder" else "Private Vault",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 4.dp),
                     )
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "More options and settings",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Master Search") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showSearchSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Find in Note") },
+                                leadingIcon = { Icon(Icons.Default.FindInPage, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showInNoteFindBar = !showInNoteFindBar
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Paste Plain Text") },
+                                leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    pastePlainFromClipboard()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Local Recovery Snapshots") },
+                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    openSnapshotsSheet()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Select SAF Vault Folder") },
+                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    safLauncher.launch(repository.getSafTreeUri())
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rename Slip") },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                enabled = activeSlip != null,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    openRenameDialog()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Slip Safely") },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                                enabled = activeSlip != null,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showDeleteConfirm = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Offline Help & Privacy Policy") },
+                                leadingIcon = { Icon(Icons.Default.HelpOutline, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showHelpSheet = true
+                                },
+                            )
+                        }
+                    }
                 }
                 if (showInNoteFindBar) {
                     Row(
@@ -447,32 +534,11 @@ private fun TockslipRootScreen(repository: VaultRepository) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { startNewBlankSlip() }) {
-                        Icon(Icons.Default.Add, contentDescription = "New blank slip")
-                    }
-                    IconButton(onClick = { showSearchSheet = true }) {
-                        Icon(Icons.Default.Search, contentDescription = "Master Search")
-                    }
-                    IconButton(onClick = { pastePlainFromClipboard() }) {
-                        Icon(Icons.Default.ContentPaste, contentDescription = "Paste plain UTF-8 text")
-                    }
-                    IconButton(onClick = { openSnapshotsSheet() }) {
-                        Icon(Icons.Default.History, contentDescription = "Local recovery snapshots")
-                    }
-                    IconButton(onClick = { safLauncher.launch(repository.getSafTreeUri()) }) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "Select SAF vault folder")
-                    }
-                    IconButton(
-                        onClick = { showDeleteConfirm = true },
-                        enabled = activeSlip != null,
-                    ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete slip safely")
-                    }
-                    IconButton(onClick = { showHelpSheet = true }) {
-                        Icon(Icons.Default.HelpOutline, contentDescription = "Offline Help and Privacy Policy")
+                        Icon(Icons.Default.Add, contentDescription = "Create new note")
                     }
                 }
             }
