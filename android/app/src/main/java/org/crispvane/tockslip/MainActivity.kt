@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,8 +169,18 @@ internal fun TockslipRootScreen(
         if (uri != null) onSafFolderSelected(uri)
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { session.refresh() }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.flush() }
+    DisposableEffect(session) {
+        session.setForegroundLiveSyncActive(true)
+        onDispose { session.setForegroundLiveSyncActive(false) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        session.setForegroundLiveSyncActive(true)
+        session.forceSyncNow()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        session.setForegroundLiveSyncActive(false)
+        session.flush()
+    }
 
     val inNoteMatchCount = remember(editorValue.text, inNoteFindQuery) {
         if (inNoteFindQuery.isEmpty()) 0 else countLiteralOccurrences(editorValue.text, inNoteFindQuery)
@@ -239,7 +251,9 @@ internal fun TockslipRootScreen(
                         text = if (safActive) "SAF Folder" else "Private Vault",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 4.dp),
+                        modifier = Modifier
+                            .clickable(onClickLabel = "Sync vault now") { session.forceSyncNow() }
+                            .padding(end = 4.dp),
                     )
                     Box {
                         IconButton(
@@ -285,6 +299,14 @@ internal fun TockslipRootScreen(
                                 onClick = {
                                     showOverflowMenu = false
                                     openSnapshotsSheet()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sync Vault Now") },
+                                leadingIcon = { Icon(Icons.Default.Sync, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    session.forceSyncNow()
                                 },
                             )
                             DropdownMenuItem(

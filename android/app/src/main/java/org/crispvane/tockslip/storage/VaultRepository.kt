@@ -4,6 +4,7 @@
 package org.crispvane.tockslip.storage
 
 import android.content.Context
+import android.os.FileObserver
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -12,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.crispvane.tockslip.core.TockslipNativeBridge
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -64,6 +66,12 @@ data class VaultListing(
     val skippedOversizedCount: Int = 0,
 )
 
+sealed interface ActiveSlipPollResult {
+    data object Unchanged : ActiveSlipPollResult
+    data class Updated(val slip: SlipRecord) : ActiveSlipPollResult
+    data object Deleted : ActiveSlipPollResult
+}
+
 internal enum class PreWriteAction {
     OverwriteInPlace,
     NoOpCleanUnchanged,
@@ -86,9 +94,24 @@ object SystemVaultClock : VaultClock {
 interface SlipStore {
     fun isSafVaultSelected(): Boolean
 
+    fun isProviderSyncing(): Boolean = false
+
+    fun observeExternalChanges(activeSlip: SlipRecord?, onChanged: () -> Unit): Closeable = Closeable {}
+
     suspend fun listSlips(): VaultListing
 
+    suspend fun listSlips(
+        forceProviderRefresh: Boolean,
+        activeRelativeFilename: String? = null,
+    ): VaultListing = listSlips()
+
     suspend fun reloadSlipIfExternallyChanged(slip: SlipRecord): SlipRecord?
+
+    suspend fun pollActiveSlipExternalChange(
+        slip: SlipRecord,
+        forceProviderRefresh: Boolean = false,
+    ): ActiveSlipPollResult = reloadSlipIfExternallyChanged(slip)?.let { ActiveSlipPollResult.Updated(it) }
+        ?: ActiveSlipPollResult.Unchanged
 
     suspend fun createOrSaveSlip(
         existing: SlipRecord?,
@@ -193,6 +216,16 @@ class VaultRepository private constructor(
 
     override fun isSafVaultSelected(): Boolean = getSafTreeUriString() != null
 
+    override fun isProviderSyncing(): Boolean = isSafVaultSelected() && saf.isProviderLoading()
+
+    override fun observeExternalChanges(activeSlip: SlipRecord?, onChanged: () -> Unit): Closeable {
+        val treeUri = getSafTreeUriString()
+        if (treeUri != null) {
+            return saf.observeChanges(treeUri, activeSlip?.safUriString, onChanged)
+        }
+        return observePrivateVaultDirectories(onChanged)
+    }
+
     fun persistSafTreeUriString(uriString: String) {
         if (!isUsableSafTreeUri(uriString)) return
         val previous = getSafTreeUriString()
@@ -211,47 +244,117 @@ class VaultRepository private constructor(
         runCatching { writeSafPref(null) }
     }
 
-    override suspend fun listSlips(): VaultListing = withContext(io) {
+    override suspend fun listSlips(): VaultListing =
+        listSlips(forceProviderRefresh = false, activeRelativeFilename = null)
+
+    override suspend fun listSlips(
+        forceProviderRefresh: Boolean,
+        activeRelativeFilename: String?,
+    ): VaultListing = withContext(io) {
         listMutex.withLock {
             val treeUri = getSafTreeUriString()
             if (treeUri == null) {
-                return@withLock indexPrivateVault(safAccessLost = false)
+                return@withLock indexPrivateVault(
+                    safAccessLost = false,
+                    activeRelativeFilename = activeRelativeFilename,
+                )
             }
             if (!saf.hasPersistedAccess(treeUri)) {
                 clearSafTreeUri()
-                return@withLock indexPrivateVault(safAccessLost = true)
+                return@withLock indexPrivateVault(
+                    safAccessLost = true,
+                    activeRelativeFilename = activeRelativeFilename,
+                )
             }
             try {
-                indexSafVault(treeUri)
+                if (forceProviderRefresh) {
+                    runCatching { saf.requestRefresh(treeUri) }
+                    runCatching { saf.requestRefresh(saf.rootDirectoryUri(treeUri)) }
+                }
+                indexSafVault(treeUri, activeRelativeFilename = activeRelativeFilename)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SecurityException) {
                 clearSafTreeUri()
-                indexPrivateVault(safAccessLost = true)
+                indexPrivateVault(
+                    safAccessLost = true,
+                    activeRelativeFilename = activeRelativeFilename,
+                )
             } catch (_: Exception) {
                 VaultListing(slips = lastGoodListing, listingFailed = true)
             }
         }
     }
 
-    override suspend fun reloadSlipIfExternallyChanged(slip: SlipRecord): SlipRecord? = withContext(io) {
+    override suspend fun reloadSlipIfExternallyChanged(slip: SlipRecord): SlipRecord? {
+        return (pollActiveSlipExternalChange(slip, forceProviderRefresh = false) as? ActiveSlipPollResult.Updated)?.slip
+    }
+
+    override suspend fun pollActiveSlipExternalChange(
+        slip: SlipRecord,
+        forceProviderRefresh: Boolean,
+    ): ActiveSlipPollResult = withContext(io) {
         try {
-            val currentBytes = readCurrentBytes(slip) ?: return@withContext null
-            val diskHash = TockslipNativeBridge.nativeSha256Hex(currentBytes)
-            if (isStaleSafOwnRead(diskHash, currentBytes.size, slip, clock.nowMillis())) {
-                return@withContext null
+            if (forceProviderRefresh && slip.safUriString != null) {
+                runCatching { saf.requestRefresh(slip.safUriString) }
+                getSafTreeUriString()?.let { tree ->
+                    runCatching { saf.requestRefresh(saf.rootDirectoryUri(tree)) }
+                }
             }
-            val (updatedText, isLegacy) = decodeUtf8Strictly(currentBytes)
-            slip.copy(
-                content = updatedText,
-                diskSha256 = diskHash,
-                isNonUTF8Legacy = isLegacy,
-                knownOwnWriteHashes = appendOwnHash(slip.knownOwnWriteHashes, diskHash),
+            val currentBytes = readCurrentBytes(slip)
+            val nowMillis = clock.nowMillis()
+            if (currentBytes != null) {
+                val diskHash = TockslipNativeBridge.nativeSha256Hex(currentBytes)
+                if (isStaleSafOwnRead(diskHash, currentBytes.size, slip, nowMillis)) {
+                    return@withContext ActiveSlipPollResult.Unchanged
+                }
+                val (updatedText, isLegacy) = decodeUtf8Strictly(currentBytes)
+                invalidateCacheKey(cacheKeyFor(slip))
+                return@withContext ActiveSlipPollResult.Updated(
+                    slip.copy(
+                        content = updatedText,
+                        diskSha256 = diskHash,
+                        isNonUTF8Legacy = isLegacy,
+                        knownOwnWriteHashes = setOf(diskHash),
+                        lastLocalWriteMillis = 0L,
+                    ),
+                )
+            }
+
+            // Backing document URI/file is missing: check whether an atomic temp-write + rename on desktop
+            // replaced it under a new SAF document URI with the exact same relativeFilename.
+            val listing = listSlips(
+                forceProviderRefresh = forceProviderRefresh,
+                activeRelativeFilename = slip.relativeFilename,
             )
+            if (listing.listingFailed || listing.safAccessLost) {
+                return@withContext ActiveSlipPollResult.Unchanged
+            }
+            val replacement = listing.slips.firstOrNull { it.relativeFilename == slip.relativeFilename }
+            if (replacement != null) {
+                val repByteCount = replacement.content.toByteArray(StandardCharsets.UTF_8).size
+                return@withContext if (
+                    replacement.id != slip.id ||
+                    !isStaleSafOwnRead(replacement.diskSha256, repByteCount, slip, nowMillis)
+                ) {
+                    ActiveSlipPollResult.Updated(
+                        replacement.copy(
+                            knownOwnWriteHashes = setOf(replacement.diskSha256),
+                            lastLocalWriteMillis = 0L,
+                        ),
+                    )
+                } else {
+                    ActiveSlipPollResult.Unchanged
+                }
+            }
+            if (isWithinSafSettleWindow(slip, nowMillis)) {
+                return@withContext ActiveSlipPollResult.Unchanged
+            }
+            ActiveSlipPollResult.Deleted
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            null
+            ActiveSlipPollResult.Unchanged
         }
     }
 
@@ -328,6 +431,7 @@ class VaultRepository private constructor(
                 }
                 PreWriteAction.OverwriteInPlace -> {
                     overwriteExistingFile(existing, bytes)
+                    invalidateCacheKey(cacheKeyFor(existing))
                     SaveOutcome.Saved(
                         existing.copy(
                             content = newBodyUtf8,
@@ -361,6 +465,7 @@ class VaultRepository private constructor(
         val newRelative = if (parentPrefix.isEmpty()) cleanName else "$parentPrefix/$cleanName"
 
         try {
+            invalidateCacheKey(cacheKeyFor(slip))
             when {
                 slip.safUriString != null -> {
                     val renamedUri = saf.rename(slip.safUriString, cleanName) ?: return@withContext null
@@ -431,6 +536,7 @@ class VaultRepository private constructor(
         }
 
         try {
+            invalidateCacheKey(cacheKeyFor(slip))
             when {
                 slip.safUriString != null -> {
                     val removed = runCatching { saf.delete(slip.safUriString) }.getOrDefault(false) ||
@@ -525,7 +631,59 @@ class VaultRepository private constructor(
         }
     }
 
-    private fun indexPrivateVault(safAccessLost: Boolean): VaultListing {
+    private fun cacheKeyFor(slip: SlipRecord): String {
+        return slip.safUriString ?: "$PRIVATE_KEY_PREFIX${slip.relativeFilename}"
+    }
+
+    private suspend fun invalidateCacheKey(key: String) {
+        listMutex.withLock {
+            indexCache.remove(key)
+        }
+    }
+
+    private fun observePrivateVaultDirectories(onChanged: () -> Unit): Closeable {
+        return runCatching {
+            val dirs = ArrayList<File>()
+            val queue = ArrayDeque<File>()
+            queue.add(defaultVaultDir)
+            while (queue.isNotEmpty() && dirs.size < MAX_OBSERVED_LOCAL_DIRS) {
+                val dir = queue.removeFirst()
+                if (!dir.isDirectory) continue
+                dirs.add(dir)
+                for (child in dir.listFiles().orEmpty()) {
+                    if (child.isDirectory && !child.name.startsWith(".")) {
+                        queue.add(child)
+                    }
+                }
+            }
+            val mask = FileObserver.CLOSE_WRITE or
+                FileObserver.MOVED_TO or
+                FileObserver.MOVED_FROM or
+                FileObserver.CREATE or
+                FileObserver.DELETE or
+                FileObserver.DELETE_SELF or
+                FileObserver.MOVE_SELF
+            val observers = dirs.map { dir ->
+                object : FileObserver(dir, mask) {
+                    override fun onEvent(event: Int, path: String?) {
+                        if (path == null || !path.startsWith(".")) {
+                            onChanged()
+                        }
+                    }
+                }.also { it.startWatching() }
+            }
+            Closeable {
+                for (obs in observers) {
+                    runCatching { obs.stopWatching() }
+                }
+            }
+        }.getOrDefault(Closeable {})
+    }
+
+    private fun indexPrivateVault(
+        safAccessLost: Boolean,
+        activeRelativeFilename: String? = null,
+    ): VaultListing {
         val records = mutableListOf<Pair<Long, SlipRecord>>()
         val seenKeys = HashSet<String>()
         val queue = ArrayDeque<Pair<File, String>>()
@@ -551,8 +709,14 @@ class VaultRepository private constructor(
                     }
                     val modified = child.lastModified()
                     val key = "$PRIVATE_KEY_PREFIX$relPath"
+                    val isActiveFile = activeRelativeFilename != null && relPath == activeRelativeFilename
                     val cached = indexCache[key]
-                    val record = if (cached != null && cached.lastModifiedMillis == modified && cached.sizeBytes == size) {
+                    val record = if (
+                        !isActiveFile &&
+                        cached != null &&
+                        cached.lastModifiedMillis == modified &&
+                        cached.sizeBytes == size
+                    ) {
                         cached.record
                     } else {
                         runCatching {
@@ -585,7 +749,10 @@ class VaultRepository private constructor(
         )
     }
 
-    private fun indexSafVault(treeUri: String): VaultListing {
+    private fun indexSafVault(
+        treeUri: String,
+        activeRelativeFilename: String? = null,
+    ): VaultListing {
         val records = mutableListOf<Pair<Long, SlipRecord>>()
         val seenKeys = HashSet<String>()
         val queue = ArrayDeque<Pair<String, String>>()
@@ -615,8 +782,10 @@ class VaultRepository private constructor(
                     }
                     val relPath = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
                     val key = entry.uriString
+                    val isActiveFile = activeRelativeFilename != null && relPath == activeRelativeFilename
                     val cached = indexCache[key]
                     val record = if (
+                        !isActiveFile &&
                         cached != null &&
                         entry.lastModifiedMillis > 0L &&
                         entry.sizeBytes >= 0L &&
@@ -773,6 +942,7 @@ class VaultRepository private constructor(
         private const val KEY_SAF_TREE_URI = "saf_tree_uri"
         private const val PRIVATE_KEY_PREFIX = "private:"
         private const val MAX_VISIBLE_DIRS = 256
+        private const val MAX_OBSERVED_LOCAL_DIRS = 64
         private const val MAX_SNAPSHOT_FILES = 100
         private const val MAX_NAME_COLLISION_RETRIES = 500
         private const val FAILURE_SNAPSHOT_COALESCE_MS = 60_000L
@@ -794,8 +964,10 @@ class VaultRepository private constructor(
             nowMillis: Long,
         ): Boolean {
             if (diskHash == slip.diskSha256) return true
-            if (diskHash in slip.knownOwnWriteHashes) return true
-            if (diskByteCount == 0 && isWithinSafSettleWindow(slip, nowMillis)) return true
+            if (isWithinSafSettleWindow(slip, nowMillis)) {
+                if (diskHash in slip.knownOwnWriteHashes) return true
+                if (diskByteCount == 0) return true
+            }
             return false
         }
 

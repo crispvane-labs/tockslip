@@ -11,27 +11,41 @@ import Foundation
 public final class VaultDirectoryWatcher: @unchecked Sendable {
     public static let defaultMaxWatchedDirectories = 256
 
+    private struct FileSignature: Equatable {
+        let inode: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+
     private let watchedURL: URL
     private let debounceInterval: TimeInterval
+    private let pollInterval: TimeInterval
     private let maxWatchedDirectories: Int
     private let queue = DispatchQueue(label: "org.crispvane.tockslip.dirwatcher", qos: .utility)
     private let lock = NSLock()
 
     private var directorySources: [String: DispatchSourceFileSystemObject] = [:]
     private var activeFileURL: URL?
+    private var activeFileInode: ino_t = 0
     private var activeFileSource: DispatchSourceFileSystemObject?
+    private var heartbeatTimer: DispatchSourceTimer?
+    private var lastActiveSignature: FileSignature?
+    private var lastRootSignature: FileSignature?
     private var pendingDebounce: DispatchWorkItem?
     private var isRunning = false
     private let onChange: @Sendable () -> Void
 
     public init(
         url: URL,
-        debounceInterval: TimeInterval = 0.20,
+        debounceInterval: TimeInterval = 0.05,
+        pollInterval: TimeInterval = 0.35,
         maxWatchedDirectories: Int = VaultDirectoryWatcher.defaultMaxWatchedDirectories,
         onChange: @escaping @Sendable () -> Void
     ) {
         self.watchedURL = url.standardizedFileURL
         self.debounceInterval = debounceInterval
+        self.pollInterval = max(0.05, pollInterval)
         self.maxWatchedDirectories = max(1, maxWatchedDirectories)
         self.onChange = onChange
     }
@@ -55,10 +69,13 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
 
         lock.lock()
         let currentActive = activeFileURL
+        lastRootSignature = Self.statSignature(for: watchedURL)
+        lastActiveSignature = currentActive.flatMap(Self.statSignature(for:))
         lock.unlock()
         if let currentActive {
             attachActiveFileSource(for: currentActive)
         }
+        startHeartbeatTimer()
         return true
     }
 
@@ -71,18 +88,23 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
         directorySources.removeAll()
         let fileSource = activeFileSource
         activeFileSource = nil
+        activeFileInode = 0
+        let timer = heartbeatTimer
+        heartbeatTimer = nil
         lock.unlock()
 
+        timer?.cancel()
         for src in dirSources {
             src.cancel()
         }
         fileSource?.cancel()
     }
 
-    /// Updates the watched active `.md` file so in-place external writes trigger hot-reload
+    /// Updates the watched active `.md` file so in-place or atomic external writes trigger hot-reload
     /// even when the parent directory's mtime does not change.
     public func setActiveFileURL(_ url: URL?) {
         let normalized = url?.standardizedFileURL
+        let sig = normalized.flatMap(Self.statSignature(for:))
         lock.lock()
         let shouldAttach = isRunning
         if activeFileURL == normalized {
@@ -90,8 +112,10 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
             return
         }
         activeFileURL = normalized
+        lastActiveSignature = sig
         let previous = activeFileSource
         activeFileSource = nil
+        activeFileInode = 0
         lock.unlock()
 
         previous?.cancel()
@@ -188,14 +212,103 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
         return rootAttached
     }
 
+    private static func statSignature(for url: URL) -> FileSignature? {
+        var st = stat()
+        guard stat(url.path, &st) == 0 else { return nil }
+        return FileSignature(
+            inode: st.st_ino,
+            size: st.st_size,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec
+        )
+    }
+
+    private func startHeartbeatTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(
+            deadline: .now() + pollInterval,
+            repeating: pollInterval,
+            leeway: .milliseconds(40)
+        )
+        timer.setEventHandler { [weak self] in
+            self?.pollCloudProviderSignatures()
+        }
+        lock.lock()
+        if isRunning {
+            let prev = heartbeatTimer
+            heartbeatTimer = timer
+            lock.unlock()
+            prev?.cancel()
+            timer.resume()
+        } else {
+            lock.unlock()
+            timer.cancel()
+        }
+    }
+
+    private func pollCloudProviderSignatures() {
+        lock.lock()
+        guard isRunning else {
+            lock.unlock()
+            return
+        }
+        let targetFile = activeFileURL
+        let prevActiveSig = lastActiveSignature
+        let prevRootSig = lastRootSignature
+        lock.unlock()
+
+        let currentRootSig = Self.statSignature(for: watchedURL)
+        let currentActiveSig = targetFile.flatMap(Self.statSignature(for:))
+        var changed = false
+
+        if currentRootSig != prevRootSig {
+            lock.lock()
+            lastRootSignature = currentRootSig
+            lock.unlock()
+            _ = syncWatchedDirectories()
+            changed = true
+        }
+
+        if let targetFile, currentActiveSig != prevActiveSig {
+            lock.lock()
+            if activeFileURL == targetFile {
+                lastActiveSignature = currentActiveSig
+                changed = true
+            }
+            lock.unlock()
+            reattachActiveFileSourceIfInodeChanged()
+        }
+
+        if changed {
+            scheduleDebouncedCallback()
+        }
+    }
+
+    private func reattachActiveFileSourceIfInodeChanged() {
+        lock.lock()
+        guard isRunning, let currentURL = activeFileURL else {
+            lock.unlock()
+            return
+        }
+        let trackedInode = activeFileInode
+        lock.unlock()
+
+        let currentInode = Self.statSignature(for: currentURL)?.inode ?? 0
+        if currentInode != 0 && currentInode != trackedInode {
+            attachActiveFileSource(for: currentURL)
+        }
+    }
+
     private func attachActiveFileSource(for fileURL: URL) {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        let inode = Self.statSignature(for: fileURL)?.inode ?? 0
         guard let src = makeWatchSource(for: fileURL, isDirectory: false) else { return }
 
         lock.lock()
         if isRunning, activeFileURL == fileURL {
             let previous = activeFileSource
             activeFileSource = src
+            activeFileInode = inode
             lock.unlock()
             previous?.cancel()
             src.resume()
@@ -211,11 +324,12 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
 
         let src = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete, .attrib, .extend],
+            eventMask: [.write, .rename, .delete, .attrib, .extend, .revoke],
             queue: queue
         )
-        src.setEventHandler { [weak self] in
-            self?.handleFileSystemEvent(isDirectoryEvent: isDirectory)
+        src.setEventHandler { [weak self, weak src] in
+            let flags = src?.data ?? []
+            self?.handleFileSystemEvent(isDirectoryEvent: isDirectory, flags: flags)
         }
         src.setCancelHandler {
             close(fd)
@@ -223,11 +337,22 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
         return src
     }
 
-    private func handleFileSystemEvent(isDirectoryEvent: Bool) {
+    private func handleFileSystemEvent(
+        isDirectoryEvent: Bool,
+        flags: DispatchSource.FileSystemEvent
+    ) {
         if isDirectoryEvent {
             _ = syncWatchedDirectories()
+            reattachActiveFileSourceIfInodeChanged()
+        } else if flags.contains(.delete) || flags.contains(.rename) || flags.contains(.revoke) {
+            // Cloud sync providers (Google Drive FileProvider, iCloud) and atomic saves replace inodes:
+            // rebind onto the newly materialized inode so subsequent edits keep firing immediately.
+            reattachActiveFileSourceIfInodeChanged()
         }
+        scheduleDebouncedCallback()
+    }
 
+    private func scheduleDebouncedCallback() {
         let interval = debounceInterval
         let handler = onChange
 
@@ -235,6 +360,10 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
         guard isRunning else {
             lock.unlock()
             return
+        }
+        lastRootSignature = Self.statSignature(for: watchedURL)
+        if let activeURL = activeFileURL {
+            lastActiveSignature = Self.statSignature(for: activeURL)
         }
         pendingDebounce?.cancel()
         let item = DispatchWorkItem { [weak self] in

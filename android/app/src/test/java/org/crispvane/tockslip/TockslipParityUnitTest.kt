@@ -127,6 +127,8 @@ class TockslipParityUnitTest {
         assertTrue(VaultRepository.isStaleSafOwnRead("empty_hash", 0, slip, 25_000L))
         // Real external edit from macOS -> NOT stale!
         assertFalse(VaultRepository.isStaleSafOwnRead("hash_from_mac", 20, slip, 15_000L))
+        // Outside 30 s settle window, an earlier historical hash_v1 reverted on macOS is NOT stale!
+        assertFalse(VaultRepository.isStaleSafOwnRead("hash_v1", 6, slip, 50_000L))
 
         var hashes: Set<String> = emptySet()
         for (i in 1..80) {

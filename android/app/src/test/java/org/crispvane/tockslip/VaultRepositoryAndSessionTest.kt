@@ -30,7 +30,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.Closeable
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.LocalDateTime
 import kotlin.random.Random
@@ -247,6 +249,173 @@ class VaultRepositoryAndSessionTest {
         runCurrent()
         assertNull(session.banner?.takeIf { it.startsWith("NOT SAVED:") })
     }
+
+    @Test
+    fun liveSync_silentSafRemoteEditAppendingLogan_hotReloadsSubSecondAndSupportsRoundTripRevert() = runTest {
+        val tmpRoot = Files.createTempDirectory("tockslip-livesync-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = MutableTestVaultClock(initialMillis = 10_000L)
+            val fakeSaf = FakeGoogleDriveSafGateway()
+            val repo = VaultRepository(
+                privateVaultDir = File(tmpRoot, "private"),
+                snapshotsDir = File(tmpRoot, "snaps"),
+                saf = fakeSaf,
+                io = dispatcher,
+                clock = clock,
+                initialSafTreeUri = FakeGoogleDriveSafGateway.TREE_URI,
+            )
+            val session = SlipEditorSession(
+                store = repo,
+                scope = backgroundScope,
+                searchDispatcher = dispatcher,
+                nowMillis = clock::nowMillis,
+            )
+            session.start()
+            session.setForegroundLiveSyncActive(true)
+            runCurrent()
+
+            // 1. User creates "pixel test 9" on Pixel with caret at end (index 12)
+            session.onEditorValueChange(TextFieldValue("pixel test 9", TextRange(12)))
+            clock.advance(3_000L)
+            advanceTimeBy(3_000L)
+            runCurrent()
+
+            val createdUri = session.activeSlip?.safUriString
+            assertNotNull(createdUri)
+            assertEquals("pixel test 9", session.editorValue.text)
+
+            // 2. Within 5s (inside 30s settle window, silent provider with NO observer callback and quantized mtime),
+            // macOS saves "pixel test 9 Logan".
+            clock.advance(5_000L)
+            fakeSaf.modifySilentlyInPlace(createdUri!!, "pixel test 9 Logan", bumpModified = false)
+
+            advanceTimeBy(400L)
+            runCurrent()
+
+            assertEquals("pixel test 9 Logan", session.editorValue.text)
+            assertEquals(TextRange(18, 18), session.editorValue.selection)
+            assertTrue(fakeSaf.refreshRequests.isNotEmpty())
+
+            // 3. Bidirectional A -> AB -> A round-trip: macOS deletes " Logan" 2s later back to "pixel test 9".
+            clock.advance(2_000L)
+            fakeSaf.modifySilentlyInPlace(createdUri, "pixel test 9", bumpModified = true)
+
+            advanceTimeBy(400L)
+            runCurrent()
+
+            assertEquals("pixel test 9", session.editorValue.text)
+            assertEquals(TextRange(12, 12), session.editorValue.selection)
+
+            session.setForegroundLiveSyncActive(false)
+            runCurrent()
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveSync_macosAtomicSaveReplacingSafDocumentUri_hotReloadsEvenWhenOldUriStaysInTrashCache() = runTest {
+        val tmpRoot = Files.createTempDirectory("tockslip-atomicswap-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = MutableTestVaultClock(initialMillis = 20_000L)
+            val fakeSaf = FakeGoogleDriveSafGateway()
+            val repo = VaultRepository(
+                privateVaultDir = File(tmpRoot, "private"),
+                snapshotsDir = File(tmpRoot, "snaps"),
+                saf = fakeSaf,
+                io = dispatcher,
+                clock = clock,
+                initialSafTreeUri = FakeGoogleDriveSafGateway.TREE_URI,
+            )
+            val session = SlipEditorSession(
+                store = repo,
+                scope = backgroundScope,
+                searchDispatcher = dispatcher,
+                nowMillis = clock::nowMillis,
+            )
+            session.start()
+            session.setForegroundLiveSyncActive(true)
+            runCurrent()
+
+            session.onEditorValueChange(TextFieldValue("pixel test 9", TextRange(12)))
+            clock.advance(3_000L)
+            advanceTimeBy(3_000L)
+            runCurrent()
+
+            val oldUri = session.activeSlip!!.safUriString!!
+            val filename = session.activeSlip!!.relativeFilename
+
+            // Simulate macOS atomic write creating a brand-new Drive document URI for the same filename
+            // while the old trashed URI still serves stale "pixel test 9" bytes!
+            clock.advance(4_000L)
+            val newUri = fakeSaf.replaceViaDesktopAtomicSwapKeepingTrashedStream(
+                oldUri = oldUri,
+                displayName = filename,
+                newContent = "pixel test 9 Logan",
+            )
+
+            advanceTimeBy(1_600L)
+            runCurrent()
+
+            assertEquals("pixel test 9 Logan", session.editorValue.text)
+            assertEquals(newUri, session.activeSlip?.safUriString)
+            assertNull(session.banner)
+
+            session.setForegroundLiveSyncActive(false)
+            runCurrent()
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveSync_contentObserverPushSignal_wakesEditorWithin60msCoalesceWindow() = runTest {
+        val tmpRoot = Files.createTempDirectory("tockslip-observer-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = MutableTestVaultClock(initialMillis = 50_000L)
+            val fakeSaf = FakeGoogleDriveSafGateway()
+            val repo = VaultRepository(
+                privateVaultDir = File(tmpRoot, "private"),
+                snapshotsDir = File(tmpRoot, "snaps"),
+                saf = fakeSaf,
+                io = dispatcher,
+                clock = clock,
+                initialSafTreeUri = FakeGoogleDriveSafGateway.TREE_URI,
+            )
+            val session = SlipEditorSession(
+                store = repo,
+                scope = backgroundScope,
+                searchDispatcher = dispatcher,
+                nowMillis = clock::nowMillis,
+            )
+            session.start()
+            session.setForegroundLiveSyncActive(true)
+            runCurrent()
+
+            session.onEditorValueChange(TextFieldValue("pixel test 9", TextRange(12)))
+            clock.advance(3_000L)
+            advanceTimeBy(3_000L)
+            runCurrent()
+
+            val docUri = session.activeSlip!!.safUriString!!
+            fakeSaf.modifySilentlyInPlace(docUri, "pixel test 9 Logan", bumpModified = true)
+            fakeSaf.fireObserverNotification()
+
+            // Wakes within 60 ms (well under the 350 ms poll cadence)!
+            advanceTimeBy(60L)
+            runCurrent()
+
+            assertEquals("pixel test 9 Logan", session.editorValue.text)
+
+            session.setForegroundLiveSyncActive(false)
+            runCurrent()
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
 }
 
 private object FakeSlipCore : SlipCore {
@@ -381,4 +550,126 @@ private class RevokingSafGateway : SafGateway {
     override fun writeBytes(documentUriString: String, bytes: ByteArray) {}
     override fun rename(documentUriString: String, newDisplayName: String): String? = null
     override fun delete(documentUriString: String): Boolean = false
+}
+
+private class MutableTestVaultClock(initialMillis: Long) : VaultClock {
+    private var currentMillis: Long = initialMillis
+    fun advance(deltaMs: Long) {
+        currentMillis += deltaMs
+    }
+    override fun nowMillis(): Long = currentMillis
+    override fun nowLocal(): LocalDateTime = LocalDateTime.of(2026, 12, 11, 21, 44, 45)
+}
+
+private class FakeGoogleDriveSafGateway : SafGateway {
+    private data class Doc(
+        val uri: String,
+        var name: String,
+        var bytes: ByteArray,
+        var lastModified: Long,
+        var inFolderListing: Boolean = true,
+    )
+
+    private val docs = LinkedHashMap<String, Doc>()
+    private val observers = ArrayList<() -> Unit>()
+    val refreshRequests = ArrayList<String>()
+    private var nextId = 1
+    private var clockMs = 1_000L
+    var providerLoading = false
+
+    override fun hasPersistedAccess(treeUriString: String): Boolean = true
+    override fun takePersistableAccess(treeUriString: String) {}
+    override fun releasePersistableAccess(treeUriString: String) {}
+    override fun rootDirectoryUri(treeUriString: String): String = "$treeUriString/doc/root"
+
+    override fun listChildren(treeUriString: String, directoryUriString: String): List<SafEntry> {
+        if (directoryUriString != rootDirectoryUri(treeUriString)) return emptyList()
+        return docs.values.filter { it.inFolderListing }.map { d ->
+            SafEntry(
+                uriString = d.uri,
+                name = d.name,
+                isDirectory = false,
+                lastModifiedMillis = d.lastModified,
+                sizeBytes = d.bytes.size.toLong(),
+            )
+        }
+    }
+
+    override fun readBytes(documentUriString: String): ByteArray? = docs[documentUriString]?.bytes?.clone()
+    override fun exists(documentUriString: String): Boolean = docs.containsKey(documentUriString)
+
+    override fun createFile(treeUriString: String, displayName: String): Pair<String, String> {
+        val uri = "$treeUriString/doc/${nextId++}"
+        clockMs += 10L
+        docs[uri] = Doc(uri = uri, name = displayName, bytes = ByteArray(0), lastModified = clockMs)
+        return uri to displayName
+    }
+
+    override fun writeBytes(documentUriString: String, bytes: ByteArray) {
+        val doc = docs[documentUriString] ?: error("Missing doc $documentUriString")
+        clockMs += 10L
+        doc.bytes = bytes.clone()
+        doc.lastModified = clockMs
+    }
+
+    override fun rename(documentUriString: String, newDisplayName: String): String? {
+        val doc = docs[documentUriString] ?: return null
+        clockMs += 10L
+        doc.name = newDisplayName
+        doc.lastModified = clockMs
+        return doc.uri
+    }
+
+    override fun delete(documentUriString: String): Boolean = docs.remove(documentUriString) != null
+
+    override fun requestRefresh(uriString: String): Boolean {
+        refreshRequests.add(uriString)
+        return true
+    }
+
+    override fun isProviderLoading(): Boolean = providerLoading
+
+    override fun observeChanges(
+        treeUriString: String,
+        activeDocumentUriString: String?,
+        onChanged: () -> Unit,
+    ): Closeable {
+        observers.add(onChanged)
+        return Closeable { observers.remove(onChanged) }
+    }
+
+    fun modifySilentlyInPlace(uri: String, newContent: String, bumpModified: Boolean) {
+        val doc = docs[uri] ?: error("Missing doc $uri")
+        doc.bytes = newContent.toByteArray(StandardCharsets.UTF_8)
+        if (bumpModified) {
+            clockMs += 100L
+            doc.lastModified = clockMs
+        }
+    }
+
+    fun replaceViaDesktopAtomicSwapKeepingTrashedStream(
+        oldUri: String,
+        displayName: String,
+        newContent: String,
+    ): String {
+        docs[oldUri]?.inFolderListing = false
+        val newUri = "$TREE_URI/doc/${nextId++}"
+        clockMs += 100L
+        docs[newUri] = Doc(
+            uri = newUri,
+            name = displayName,
+            bytes = newContent.toByteArray(StandardCharsets.UTF_8),
+            lastModified = clockMs,
+            inFolderListing = true,
+        )
+        return newUri
+    }
+
+    fun fireObserverNotification() {
+        for (cb in observers.toList()) cb()
+    }
+
+    companion object {
+        const val TREE_URI = "content://com.google.android.apps.docs.storage/tree/vault"
+    }
 }

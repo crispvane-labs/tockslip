@@ -1,8 +1,8 @@
-# Tockslip for Android (`v0.2.0`) — Google Play & Samsung Galaxy Store Release Kit
+# Tockslip for Android (`v0.3.0`) — Google Play & Samsung Galaxy Store Release Kit
 
 **Baseline Verification Date:** 11 December 2026  
 **Application ID:** `org.crispvane.tockslip`  
-**Canonical Release Version:** `0.2.0` (`versionCode = 2`)  
+**Canonical Release Version:** `0.3.0` (`versionCode = 3`)  
 **Target Flagship:** Google Pixel 11 Pro XL (Android 17 / `API 37`, `arm64-v8a`, `2,992 × 1,344 px`, 1–120 Hz)  
 **Compliance Scope:** Google Play Store, Samsung Galaxy Store parity, Australian *Privacy Act 1988* (APP 1.7–1.9 ADM), *Australian Consumer Law*, EU DSA, EU AI Act Art. 50, EU CRA Art. 14, GDPR/UK GDPR, CCPA/CPRA, and US state age laws.
 
@@ -24,7 +24,7 @@ Because `android/app/src/main/AndroidManifest.xml` declares **zero platform perm
 ## 2. Store Policy, Technical & Legal Pre-Submission Checklist
 
 ### A. Google Play Technical Mandates (2026–2027)
-- [x] **Target API Level (`API 36+`):** `compileSdk = 36`, `targetSdk = 36`, `minSdk = 29`, `versionCode = 2`, `versionName = "0.2.0"` verified in `android/app/build.gradle.kts`.
+- [x] **Target API Level (`API 36+`):** `compileSdk = 36`, `targetSdk = 36`, `minSdk = 29`, `versionCode = 3`, `versionName = "0.3.0"` verified in `android/app/build.gradle.kts`.
 - [x] **16 KB ELF Memory Page Size (Deadline: 1 Feb 2027):** `libtockslip_jni.so` (`arm64-v8a`, `x86_64`) compiled via NDK `28.2` with `-Wl,-z,max-page-size=16384`, `useLegacyPackaging = false`, `verifyJniLibs` fail-fast Gradle gate, and `llvm-readelf -l` confirming `Align 0x4000`.
 - [x] **Memory & DEX Optimization (Deadline: 15 Feb 2027):** R8 full-mode shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`), `DebugProbesKt.bin` / `kotlin-tooling-metadata.json` excluded, `(lastModified, size)` vault index cache, `4 MiB` max indexed file cap, and `<= 4 MB` `.aab` footprint.
 - [x] **Zero Restricted Permissions:** Merged release `AndroidManifest.xml` verified via XML parser in CI to contain **0** `INTERNET`, `ACCESS_NETWORK_STATE`, or `MANAGE_EXTERNAL_STORAGE` permissions.
@@ -44,7 +44,7 @@ Because `android/app/src/main/AndroidManifest.xml` declares **zero platform perm
 ---
 
 ## 3. Personal Developer Account Closed Testing Runbook (14-Day Gate)
-1. **Upload Signed Release `.aab` (`v0.2.0`, `versionCode 2`) to Closed Testing Track** (keep upload keystore strictly off-repo).
+1. **Upload Signed Release `.aab` (`v0.3.0`, `versionCode 3`) to Closed Testing Track** (keep upload keystore strictly off-repo).
 2. **Recruit 16–20 Opted-In Testers** and run **14 continuous days** of active testing across Google Drive SAF sync, `< 8 ms` blank Line-1 capture, plain-text no-emoji filter, Master Search, Snapshot Recovery, and TalkBack accessibility.
 3. **Apply for Production Access** and roll out via **Phased Release** (`10% → 25% → 50% → 100%`) while monitoring Play Console Android Vitals.
 

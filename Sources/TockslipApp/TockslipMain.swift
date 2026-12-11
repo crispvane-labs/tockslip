@@ -98,7 +98,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         folderController = VaultFolderController(rootFolderURL: folderURL)
         snapshotStore = SnapshotRecoveryStore(snapshotsRootURL: folderController.snapshotsFolderURL)
 
-        directoryWatcher = VaultDirectoryWatcher(url: folderURL, debounceInterval: 0.25) { [weak self] in
+        directoryWatcher = VaultDirectoryWatcher(url: folderURL, debounceInterval: 0.05) { [weak self] in
             Task { @MainActor [weak self] in
                 self?.handleExternalDirectoryChange()
             }

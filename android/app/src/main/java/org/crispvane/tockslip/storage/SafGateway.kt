@@ -5,9 +5,14 @@ package org.crispvane.tockslip.storage
 
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import androidx.core.net.toUri
+import java.io.Closeable
 import java.io.FileNotFoundException
+import java.util.concurrent.CopyOnWriteArraySet
 
 /** One child entry returned from a single Storage Access Framework directory cursor query. */
 data class SafEntry(
@@ -51,11 +56,36 @@ interface SafGateway {
     fun rename(documentUriString: String, newDisplayName: String): String?
 
     fun delete(documentUriString: String): Boolean
+
+    /**
+     * Requests the SAF provider to drop stale metadata/stream caches and pull fresh state via
+     * [android.content.ContentResolver.refresh].
+     */
+    fun requestRefresh(uriString: String): Boolean = false
+
+    /**
+     * True when the most recent [listChildren] cursor reported [DocumentsContract.EXTRA_LOADING],
+     * signaling an in-progress background sync by a cloud [android.provider.DocumentsProvider].
+     */
+    fun isProviderLoading(): Boolean = false
+
+    /**
+     * Registers push [ContentObserver] listeners on the SAF tree, children cursor notification URIs,
+     * and optional [activeDocumentUriString].
+     */
+    fun observeChanges(
+        treeUriString: String,
+        activeDocumentUriString: String?,
+        onChanged: () -> Unit,
+    ): Closeable = Closeable {}
 }
 
 /** Production [SafGateway] backed by [android.content.ContentResolver] and [DocumentsContract]. */
 class AndroidSafGateway(context: Context) : SafGateway {
     private val resolver = context.applicationContext.contentResolver
+    @Volatile
+    private var lastCursorLoading: Boolean = false
+    private val observedCursorNotificationUris = CopyOnWriteArraySet<String>()
 
     override fun hasPersistedAccess(treeUriString: String): Boolean {
         val target = runCatching { treeUriString.toUri() }.getOrNull() ?: return false
@@ -69,6 +99,8 @@ class AndroidSafGateway(context: Context) : SafGateway {
     }
 
     override fun releasePersistableAccess(treeUriString: String) {
+        observedCursorNotificationUris.clear()
+        lastCursorLoading = false
         resolver.releasePersistableUriPermission(treeUriString.toUri(), RW_FLAGS)
     }
 
@@ -91,6 +123,16 @@ class AndroidSafGateway(context: Context) : SafGateway {
             ?: throw FileNotFoundException("SAF provider returned no cursor for selected folder")
         val entries = ArrayList<SafEntry>()
         cursor.use { c ->
+            lastCursorLoading = runCatching {
+                c.extras?.getBoolean(DocumentsContract.EXTRA_LOADING, false) ?: false
+            }.getOrDefault(false)
+            val notifUri = runCatching { c.notificationUri?.toString() }.getOrNull()
+            if (!notifUri.isNullOrBlank()) {
+                if (observedCursorNotificationUris.size >= MAX_CURSOR_NOTIFICATION_URIS) {
+                    observedCursorNotificationUris.clear()
+                }
+                observedCursorNotificationUris.add(notifUri)
+            }
             while (c.moveToNext()) {
                 val docId = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
@@ -172,8 +214,53 @@ class AndroidSafGateway(context: Context) : SafGateway {
         return DocumentsContract.deleteDocument(resolver, documentUriString.toUri())
     }
 
+    override fun requestRefresh(uriString: String): Boolean {
+        return runCatching { resolver.refresh(uriString.toUri(), null, null) }.getOrDefault(false)
+    }
+
+    override fun isProviderLoading(): Boolean = lastCursorLoading
+
+    override fun observeChanges(
+        treeUriString: String,
+        activeDocumentUriString: String?,
+        onChanged: () -> Unit,
+    ): Closeable {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                onChanged()
+            }
+        }
+        val registered = runCatching {
+            val treeUri = treeUriString.toUri()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+            val uris = LinkedHashSet<String>().apply {
+                add(treeUriString)
+                add(childrenUri.toString())
+                if (!activeDocumentUriString.isNullOrBlank()) add(activeDocumentUriString)
+                addAll(observedCursorNotificationUris)
+            }
+            for (raw in uris) {
+                runCatching {
+                    resolver.registerContentObserver(raw.toUri(), true, observer)
+                }
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!registered) {
+            return Closeable {}
+        }
+        return Closeable {
+            runCatching { resolver.unregisterContentObserver(observer) }
+        }
+    }
+
     private companion object {
         const val MARKDOWN_MIME = "text/markdown"
+        const val MAX_CURSOR_NOTIFICATION_URIS = 16
         const val RW_FLAGS =
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val CHILD_PROJECTION = arrayOf(

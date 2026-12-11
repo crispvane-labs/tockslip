@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -21,7 +22,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.crispvane.tockslip.core.TockslipNativeBridge
+import org.crispvane.tockslip.storage.ActiveSlipPollResult
 import org.crispvane.tockslip.storage.DeleteOutcome
 import org.crispvane.tockslip.storage.SaveOutcome
 import org.crispvane.tockslip.storage.SlipRecord
@@ -29,6 +32,7 @@ import org.crispvane.tockslip.storage.SlipStore
 import org.crispvane.tockslip.storage.SnapshotEntry
 import org.crispvane.tockslip.storage.VaultRepository
 import org.crispvane.tockslip.ui.insertPlainTextAtSelection
+import java.io.Closeable
 
 /** Narrow shared-core seam so JVM session tests can run with or without a loaded JNI library. */
 interface SlipCore {
@@ -118,6 +122,12 @@ class SlipEditorSession(
     private var autoSlugJob: Job? = null
     private var searchJob: Job? = null
     private var rollingJob: Job? = null
+    private var foregroundLiveSyncActive: Boolean = false
+    private var liveSyncJob: Job? = null
+    private var observerRegistration: Closeable? = null
+    private val observerWakeup = Channel<Unit>(Channel.CONFLATED)
+    private var lastProviderRefreshMillis: Long = 0L
+    private var lastDirectorySweepMillis: Long = 0L
 
     fun start() {
         refresh()
@@ -203,7 +213,77 @@ class SlipEditorSession(
         return scope.launch { persist(t, bodyOverride = null) }
     }
 
+    /**
+     * Enables or pauses event-driven (`ContentObserver` / `FileObserver`) + sub-second foreground
+     * bidirectional live sync while the editor UI is visible (`STARTED`/`RESUMED`), automatically
+     * releasing watchers and halting polling when backgrounded (`ON_STOP`).
+     */
+    fun setForegroundLiveSyncActive(active: Boolean) {
+        if (foregroundLiveSyncActive == active) return
+        foregroundLiveSyncActive = active
+        if (!active) {
+            liveSyncJob?.cancel()
+            liveSyncJob = null
+            closeObserverRegistration()
+            return
+        }
+        rebindExternalObserver()
+        liveSyncJob?.cancel()
+        liveSyncJob = scope.launch {
+            while (isActive && foregroundLiveSyncActive) {
+                val waitMs = if (store.isProviderSyncing()) {
+                    LIVE_LOADING_POLL_INTERVAL_MS
+                } else {
+                    LIVE_ACTIVE_POLL_INTERVAL_MS
+                }
+                val wokenByObserver = withTimeoutOrNull(waitMs) {
+                    observerWakeup.receive()
+                    delay(LIVE_OBSERVER_COALESCE_MS)
+                    while (observerWakeup.tryReceive().isSuccess) {
+                        // Coalesce multi-event atomic save bursts into a single immediate sync pass.
+                    }
+                    true
+                } ?: false
+                if (!foregroundLiveSyncActive) break
+                // Never interrupt in-flight user typing inside debounce or active save transactions.
+                if (debounceJob?.isActive == true || saveMutex.isLocked) continue
+
+                val now = nowMillis()
+                val shouldNudgeProvider = wokenByObserver ||
+                    (now - lastProviderRefreshMillis) >= LIVE_PROVIDER_REFRESH_INTERVAL_MS
+                if (shouldNudgeProvider) {
+                    lastProviderRefreshMillis = now
+                }
+
+                if (target.slip != null) {
+                    pollActiveSlipLive(forceProviderRefresh = shouldNudgeProvider)
+                }
+
+                val dirInterval = if (store.isProviderSyncing()) {
+                    LIVE_LOADING_POLL_INTERVAL_MS
+                } else {
+                    LIVE_DIRECTORY_SWEEP_INTERVAL_MS
+                }
+                if (wokenByObserver || (nowMillis() - lastDirectorySweepMillis) >= dirInterval) {
+                    lastDirectorySweepMillis = nowMillis()
+                    refreshBody(forceProviderRefresh = shouldNudgeProvider)
+                }
+            }
+        }
+    }
+
+    /** Forces an immediate SAF `ContentResolver.refresh()` + active-note and directory live sync pass. */
+    fun forceSyncNow(): Job {
+        val now = nowMillis()
+        lastProviderRefreshMillis = now
+        lastDirectorySweepMillis = now
+        return scope.launch {
+            refreshBody(forceProviderRefresh = true)
+        }
+    }
+
     fun close(): Job {
+        setForegroundLiveSyncActive(false)
         val flushJob = flush()
         rollingJob?.cancel()
         autoSlugJob?.cancel()
@@ -212,8 +292,16 @@ class SlipEditorSession(
     }
 
     fun refresh(): Job = scope.launch {
+        refreshBody(forceProviderRefresh = false)
+    }
+
+    private suspend fun refreshBody(forceProviderRefresh: Boolean) {
         try {
-            val listing = store.listSlips()
+            val activeRel = target.slip?.relativeFilename
+            val listing = store.listSlips(
+                forceProviderRefresh = forceProviderRefresh,
+                activeRelativeFilename = activeRel,
+            )
             safActive = store.isSafVaultSelected()
             if (listing.safAccessLost) {
                 handleSafAccessLost()
@@ -225,9 +313,9 @@ class SlipEditorSession(
             publishSlips(mergeWithSessionRecords(listing.slips))
             restorePendingSlip()
             if (!listing.safAccessLost && !listing.listingFailed) {
-                dropCleanExternallyDeletedIfMissing(listing.slips)
+                reconcileActiveSlipWithListing(listing.slips)
             }
-            adoptExternalEditIfClean()
+            adoptExternalEditIfClean(forceProviderRefresh = forceProviderRefresh)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -257,7 +345,8 @@ class SlipEditorSession(
                     banner = null
                 }
             }
-            refresh().join()
+            if (foregroundLiveSyncActive) rebindExternalObserver()
+            refreshBody(forceProviderRefresh = true)
         }
     }
 
@@ -341,6 +430,7 @@ class SlipEditorSession(
         onActiveSlipIdChanged(newSlip?.id)
         editorValue = TextFieldValue(text, TextRange(text.length))
         banner = null
+        if (foregroundLiveSyncActive) rebindExternalObserver()
         if (needsPersist(old.slip, oldBody) || old.autoSlugPending) {
             scope.launch {
                 if (needsPersist(old.slip, oldBody)) {
@@ -446,8 +536,10 @@ class SlipEditorSession(
         sessionRecords[saved.id] = saved
         publishSlips(listOf(saved) + slips.filterNot { it.id == saved.id || it.id == previousId })
         if (t === target) {
+            val uriChanged = activeSlip?.safUriString != saved.safUriString
             activeSlip = saved
             onActiveSlipIdChanged(saved.id)
+            if (foregroundLiveSyncActive && uriChanged) rebindExternalObserver()
         }
     }
 
@@ -499,14 +591,17 @@ class SlipEditorSession(
         if (sessionRecords.isEmpty() && renamedIds.isEmpty() && deletedIds.isEmpty()) return listed
         val now = nowMillis()
         val listedIds = HashSet<String>(listed.size)
+        val listedRelPaths = HashSet<String>(listed.size)
         val merged = ArrayList<SlipRecord>(listed.size + 1)
         for (item in listed) {
             if (item.id in deletedIds || item.id in renamedIds) continue
             listedIds.add(item.id)
+            listedRelPaths.add(item.relativeFilename)
             val mine = sessionRecords[item.id]
+            val itemByteCount = item.content.toByteArray(Charsets.UTF_8).size
             val keepMine = mine != null && (
                 item.diskSha256 == mine.diskSha256 ||
-                    VaultRepository.isStaleSafOwnRead(item.diskSha256, item.content.length, mine, now)
+                    VaultRepository.isStaleSafOwnRead(item.diskSha256, itemByteCount, mine, now)
                 )
             if (mine != null && keepMine) {
                 merged.add(mine.copy(relativeFilename = item.relativeFilename))
@@ -517,6 +612,7 @@ class SlipEditorSession(
         }
         val settling = sessionRecords.values.filter {
             it.id !in listedIds &&
+                it.relativeFilename !in listedRelPaths &&
                 it.safUriString != null &&
                 (now - it.lastLocalWriteMillis) < VaultRepository.SAF_EMPTY_SETTLE_WINDOW_MS
         }
@@ -531,38 +627,136 @@ class SlipEditorSession(
         openSlip(found)
     }
 
-    private suspend fun dropCleanExternallyDeletedIfMissing(listed: List<SlipRecord>) {
+    private fun rebindExternalObserver() {
+        closeObserverRegistration()
+        if (!foregroundLiveSyncActive) return
+        observerRegistration = runCatching {
+            store.observeExternalChanges(activeSlip) {
+                observerWakeup.trySend(Unit)
+            }
+        }.getOrNull()
+    }
+
+    private fun closeObserverRegistration() {
+        val prev = observerRegistration
+        observerRegistration = null
+        runCatching { prev?.close() }
+    }
+
+    private suspend fun pollActiveSlipLive(forceProviderRefresh: Boolean) {
         val t = target
         val current = t.slip ?: return
         if (editorValue.text != current.content) return
-        if (listed.any { it.id == current.id }) return
+        when (val polled = store.pollActiveSlipExternalChange(current, forceProviderRefresh)) {
+            is ActiveSlipPollResult.Unchanged -> Unit
+            is ActiveSlipPollResult.Updated -> applyCleanHotReload(t, current, polled.slip)
+            is ActiveSlipPollResult.Deleted -> dropCleanExternallyDeletedActive(t, current)
+        }
+    }
+
+    private suspend fun reconcileActiveSlipWithListing(listed: List<SlipRecord>) {
+        val t = target
+        val current = t.slip ?: return
+        val now = nowMillis()
+        val candidates = listed.filter {
+            it.id == current.id || it.relativeFilename == current.relativeFilename
+        }
+        val matched = candidates.firstOrNull { candidate ->
+            val byteCount = candidate.content.toByteArray(Charsets.UTF_8).size
+            !VaultRepository.isStaleSafOwnRead(candidate.diskSha256, byteCount, current, now)
+        } ?: candidates.firstOrNull { it.id == current.id } ?: candidates.firstOrNull()
+
+        if (matched == null) {
+            if (editorValue.text == current.content) {
+                dropCleanExternallyDeletedActive(t, current)
+            }
+            return
+        }
+
+        val matchedBytes = matched.content.toByteArray(Charsets.UTF_8).size
+        val externallyChanged = !VaultRepository.isStaleSafOwnRead(matched.diskSha256, matchedBytes, current, now)
+        val uriReplacedSameContent = matched.id != current.id && !VaultRepository.isWithinSafSettleWindow(current, now)
+
+        if (editorValue.text == current.content) {
+            if (externallyChanged || uriReplacedSameContent) {
+                val fresh = matched.copy(
+                    knownOwnWriteHashes = setOf(matched.diskSha256),
+                    lastLocalWriteMillis = 0L,
+                )
+                applyCleanHotReload(t, current, fresh)
+            }
+        } else if (externallyChanged && matched.id != current.id) {
+            // Dirty local buffer while desktop atomic-save swapped SAF document URI for the same filename:
+            // rebind disk metadata without altering editorValue so next persist forks a _conflict_ file cleanly.
+            saveMutex.withLock {
+                if (t === target && t.slip === current && editorValue.text != current.content) {
+                    bindSaved(t, matched, previousId = current.id)
+                }
+            }
+        }
+    }
+
+    private suspend fun dropCleanExternallyDeletedActive(t: EditTarget, expectedCurrent: SlipRecord) {
         saveMutex.withLock {
-            if (t !== target || t.slip !== current || editorValue.text != current.content) return@withLock
-            val inSafSettle = current.safUriString != null &&
-                (nowMillis() - current.lastLocalWriteMillis) < VaultRepository.SAF_EMPTY_SETTLE_WINDOW_MS
+            if (t !== target || t.slip !== expectedCurrent || editorValue.text != expectedCurrent.content) {
+                return@withLock
+            }
+            val inSafSettle = expectedCurrent.safUriString != null &&
+                (nowMillis() - expectedCurrent.lastLocalWriteMillis) < VaultRepository.SAF_EMPTY_SETTLE_WINDOW_MS
             if (inSafSettle) return@withLock
-            sessionRecords.remove(current.id)
-            deletedIds.add(current.id)
-            publishSlips(slips.filterNot { it.id == current.id })
+            sessionRecords.remove(expectedCurrent.id)
+            deletedIds.add(expectedCurrent.id)
+            publishSlips(slips.filterNot { it.id == expectedCurrent.id })
             t.slip = null
             target = EditTarget(null)
             activeSlip = null
             onActiveSlipIdChanged(null)
             editorValue = TextFieldValue("", TextRange.Zero)
             banner = "Open slip was deleted externally and was not recreated."
+            if (foregroundLiveSyncActive) rebindExternalObserver()
         }
     }
 
-    private suspend fun adoptExternalEditIfClean() {
+    private suspend fun applyCleanHotReload(
+        t: EditTarget,
+        expectedCurrent: SlipRecord,
+        updated: SlipRecord,
+    ) {
+        saveMutex.withLock {
+            if (t !== target || t.slip !== expectedCurrent) return@withLock
+            val oldText = editorValue.text
+            if (oldText != expectedCurrent.content) return@withLock
+            val prevId = expectedCurrent.id.takeIf { it != updated.id }
+            bindSaved(t, updated, previousId = prevId)
+            if (updated.content != oldText) {
+                val oldSel = editorValue.selection
+                val newLen = updated.content.length
+                val newSel = if (
+                    oldSel.collapsed &&
+                    oldSel.start == oldText.length &&
+                    updated.content.startsWith(oldText)
+                ) {
+                    TextRange(newLen)
+                } else {
+                    TextRange(
+                        oldSel.start.coerceIn(0, newLen),
+                        oldSel.end.coerceIn(0, newLen),
+                    )
+                }
+                editorValue = TextFieldValue(updated.content, newSel)
+            }
+            if (updated.isNonUTF8Legacy) banner = READ_ONLY_LEGACY_BANNER
+        }
+    }
+
+    private suspend fun adoptExternalEditIfClean(forceProviderRefresh: Boolean) {
         val t = target
         val current = t.slip ?: return
         if (editorValue.text != current.content) return
-        val updated = store.reloadSlipIfExternallyChanged(current) ?: return
-        saveMutex.withLock {
-            if (t !== target || t.slip !== current || editorValue.text != current.content) return@withLock
-            bindSaved(t, updated, previousId = null)
-            editorValue = TextFieldValue(updated.content, TextRange(updated.content.length))
-            if (updated.isNonUTF8Legacy) banner = READ_ONLY_LEGACY_BANNER
+        when (val polled = store.pollActiveSlipExternalChange(current, forceProviderRefresh)) {
+            is ActiveSlipPollResult.Unchanged -> Unit
+            is ActiveSlipPollResult.Updated -> applyCleanHotReload(t, current, polled.slip)
+            is ActiveSlipPollResult.Deleted -> dropCleanExternallyDeletedActive(t, current)
         }
     }
 
@@ -600,6 +794,11 @@ class SlipEditorSession(
         internal const val SAF_DEBOUNCE_MS = 1200L
         internal const val AUTO_SLUG_DELAY_MS = 1500L
         internal const val SEARCH_DEBOUNCE_MS = 120L
+        internal const val LIVE_OBSERVER_COALESCE_MS = 40L
+        internal const val LIVE_LOADING_POLL_INTERVAL_MS = 250L
+        internal const val LIVE_ACTIVE_POLL_INTERVAL_MS = 350L
+        internal const val LIVE_DIRECTORY_SWEEP_INTERVAL_MS = 1400L
+        internal const val LIVE_PROVIDER_REFRESH_INTERVAL_MS = 1400L
         internal const val ROLLING_SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000L
         private const val TIMESTAMP_PART_COUNT = 8
         private const val MAX_RENAME_HOPS = 16
