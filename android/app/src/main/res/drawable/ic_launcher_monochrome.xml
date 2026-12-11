@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Tockslip Contributors | SPDX-License-Identifier: Apache-2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome themed icon glyph for Pixel 11 Pro XL Android 17 Material You -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,26h46a5,5 0,0 1,5 5v46a5,5 0,0 1,-5 5h-46a5,5 0,0 1,-5 -5v-46a5,5 0,0 1,5 -5zM31,31v46h46v-46h-46z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,34h3v9h-3zM36,49h32v3.5h-32zM36,57.5h26v3.5h-26zM36,66h18v3.5h-18z" />
+</vector>

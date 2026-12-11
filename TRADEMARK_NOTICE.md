@@ -8,7 +8,8 @@ Forks or derivative distributions must adopt a distinct product name, bundle ide
 ## 2. Third-Party Trademark Non-Affiliation
 Tockslip is an independent open-source project and is not affiliated with, sponsored by, endorsed by, or officially connected with:
 - Apple Inc. (macOS, AppKit, Finder, iCloud, iCloud Drive, App Store)
-- Alphabet Inc. or Google LLC (Google Search, Gmail, Google Drive, Android, ChromeOS, AluminiumOS, Google Play)
+- Alphabet Inc. or Google LLC (Google Search, Gmail, Google Drive, Google Pixel, Android, ChromeOS, AluminiumOS, Google Play)
+- Samsung Electronics Co., Ltd. (Samsung, Galaxy, Galaxy Store, One UI)
 - Microsoft Corporation (Windows, OneDrive)
 - Dropbox, Inc. (Dropbox)
 - Dynalist Inc. (Obsidian)

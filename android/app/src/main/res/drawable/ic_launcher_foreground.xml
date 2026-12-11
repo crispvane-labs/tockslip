@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Tockslip Contributors | SPDX-License-Identifier: Apache-2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist Zettelkasten index slip card centered inside 66dp safe zone -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M31,26h46a5,5 0,0 1,5 5v46a5,5 0,0 1,-5 5h-46a5,5 0,0 1,-5 -5v-46a5,5 0,0 1,5 -5z" />
+    <!-- Top slip rule -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M33,40h42v2h-42z" />
+    <!-- Instant Line-1 blinking caret bar -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M35,30h3v8h-3z" />
+    <!-- Plain-text Markdown body lines -->
+    <path
+        android:fillColor="#334155"
+        android:pathData="M35,49h34v3h-34z" />
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M35,57h28v3h-28z" />
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M35,65h20v3h-20z" />
+</vector>
