@@ -368,6 +368,21 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Tockslip", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+
+        let settingsMenuItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        let settingsMenu = NSMenu(title: "Settings")
+        let switchLightDarkItem = NSMenuItem(
+            title: "Switch Light/Dark modes",
+            action: #selector(handleToggleDarkMode(_:)),
+            keyEquivalent: "d"
+        )
+        switchLightDarkItem.keyEquivalentModifierMask = [.command, .option]
+        darkModeMenuItem = switchLightDarkItem
+        settingsMenu.addItem(switchLightDarkItem)
+        settingsMenuItem.submenu = settingsMenu
+        appMenu.addItem(settingsMenuItem)
+
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tockslip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
@@ -449,15 +464,6 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         viewMenu.addItem(eqZoom)
         viewMenu.addItem(withTitle: "Zoom Out Font", action: #selector(handleZoomOutFont(_:)), keyEquivalent: "-")
         viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
-        viewMenu.addItem(.separator())
-        let darkItem = NSMenuItem(
-            title: "Dark Mode",
-            action: #selector(handleToggleDarkMode(_:)),
-            keyEquivalent: "d"
-        )
-        darkItem.keyEquivalentModifierMask = [.command, .option]
-        darkModeMenuItem = darkItem
-        viewMenu.addItem(darkItem)
         viewMenuItem.submenu = viewMenu
 
         // Help Menu (Static Zero-PII Typed Search Operator Catalog + Features & Usage Guide)
