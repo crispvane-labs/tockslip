@@ -4,7 +4,10 @@
 package org.crispvane.tockslip
 
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import org.crispvane.tockslip.ui.TockslipEditorKeyboardOptions
 import org.crispvane.tockslip.ui.enforcePlainTextNoVisualEmoji
 import org.crispvane.tockslip.ui.utf8ByteOffsetsToCharIndices
 import org.junit.Assert.assertArrayEquals
@@ -57,5 +60,12 @@ class EditorPlainTextTest {
             intArrayOf(0, "# Café 圖書 \uD840\uDC00".length, "# Café 圖書 \uD840\uDC00\n".length, text.length),
             mapped,
         )
+    }
+
+    @Test
+    fun editorKeyboardOptions_enablesSentenceCaseWithPlainTextAndNoAutoCorrect() {
+        assertEquals(KeyboardCapitalization.Sentences, TockslipEditorKeyboardOptions.capitalization)
+        assertEquals(false, TockslipEditorKeyboardOptions.autoCorrectEnabled)
+        assertEquals(KeyboardType.Text, TockslipEditorKeyboardOptions.keyboardType)
     }
 }

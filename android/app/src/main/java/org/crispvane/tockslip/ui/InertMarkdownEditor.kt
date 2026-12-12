@@ -5,6 +5,7 @@ package org.crispvane.tockslip.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.EmojiSupportMatch
 import androidx.compose.ui.text.PlatformTextStyle
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
@@ -35,6 +38,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.crispvane.tockslip.core.TockslipNativeBridge
+
+internal val TockslipEditorKeyboardOptions = KeyboardOptions(
+    capitalization = KeyboardCapitalization.Sentences,
+    autoCorrectEnabled = false,
+    keyboardType = KeyboardType.Text,
+)
 
 /**
  * Strictly 2-Primitive Inert Plain-Text Editor (`v0.2.0`):
@@ -53,11 +62,18 @@ fun InertMarkdownEditor(
 ) {
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
+    val view = LocalView.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val textColor = MaterialTheme.colorScheme.onBackground
 
     LaunchedEffect(focusTrigger) {
         runCatching { focusRequester.requestFocus() }
+        if (focusTrigger > 0) {
+            runCatching {
+                val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.restartInput(view)
+            }
+        }
     }
 
     val cachedHeaders = remember(value.text) {
@@ -125,10 +141,7 @@ fun InertMarkdownEditor(
                 emojiSupportMatch = EmojiSupportMatch.None,
             ),
         ),
-        keyboardOptions = KeyboardOptions(
-            autoCorrectEnabled = false,
-            keyboardType = KeyboardType.Text,
-        ),
+        keyboardOptions = TockslipEditorKeyboardOptions,
         cursorBrush = SolidColor(primaryColor),
         visualTransformation = atxVisualTransformation,
     )
