@@ -461,8 +461,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         )
         helpMenu.addItem(.separator())
 
-        let insertSubmenuItem = NSMenuItem(title: "Insert Typed Search Operator", action: nil, keyEquivalent: "")
-        let insertSubmenu = NSMenu(title: "Insert Typed Search Operator")
+        let insertSubmenuItem = NSMenuItem(title: "Insert Search Operator", action: nil, keyEquivalent: "")
+        let insertSubmenu = NSMenu(title: "Insert Search Operator")
         for (idx, op) in HelpCatalog.operators.enumerated() {
             let item = NSMenuItem(
                 title: "\(op.syntax) — \(op.summary)",

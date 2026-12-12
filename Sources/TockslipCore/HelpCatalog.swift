@@ -178,7 +178,7 @@ public enum HelpCatalog {
             "  Cmd + + / - / 0  Zoom In / Zoom Out / Reset SF Mono Font Size          [View -> Zoom In / Out / Actual Size]",
             "  Cmd + ?          Search Operators & Commands Reference                 [Help -> Search Operators & Commands Reference]",
             "  Help Menu        Tockslip Features & Usage Guide                       [Help -> Features & Usage Guide]",
-            "  Help Submenu     Insert Typed Search Operator Template                 [Help -> Insert Typed Search Operator]",
+            "  Help Submenu     Insert Search Operator Template                       [Help -> Insert Search Operator]",
             "  Esc              Exit Editor Focus / Clear Active Search Box           [Keyboard Navigation]",
             "  Return / Down    Open Top Search Match / Move Into Notes List          [Inside Master Search Box]",
             "",
