@@ -101,6 +101,15 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         setSidebarWidth(defaultLeadingWidth)
     }
 
+    public override var dividerThickness: CGFloat {
+        isLeadingCollapsed ? 0 : super.dividerThickness
+    }
+
+    public override func drawDivider(in rect: NSRect) {
+        guard !isLeadingCollapsed else { return }
+        super.drawDivider(in: rect)
+    }
+
     public func toggleLeadingSidebar() {
         guard subviews.count == 2 else { return }
         isLeadingCollapsed.toggle()
@@ -158,6 +167,10 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
 
     public func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool {
         false
+    }
+
+    public func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
+        isLeadingCollapsed
     }
 
     public func splitView(

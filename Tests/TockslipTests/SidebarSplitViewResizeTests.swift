@@ -134,16 +134,20 @@ final class SidebarSplitViewResizeTests: XCTestCase {
         )
         XCTAssertEqual(grabRect.width, 12.0, accuracy: 0.5)
 
-        // 6. Verify Cmd+Opt+S / top-left toolbar toggle collapse, toggle restore, and Cmd+Opt+0 reset
+        // 6. Verify Cmd+Opt+S / top-left toolbar toggle collapse, divider hiding, toggle restore, and Cmd+Opt+0 reset
         let widthBeforeCollapse = sidebarContainer.frame.width
         splitView.toggleLeadingSidebar()
         XCTAssertTrue(splitView.isLeadingCollapsed)
         XCTAssertTrue(sidebarContainer.isHidden)
+        XCTAssertTrue(splitView.splitView(splitView, shouldHideDividerAt: 0))
+        XCTAssertEqual(splitView.dividerThickness, 0, accuracy: 0.01)
         XCTAssertEqual(editorContainer.frame.width, 1040, accuracy: 2.0)
 
         splitView.toggleLeadingSidebar()
         XCTAssertFalse(splitView.isLeadingCollapsed)
         XCTAssertFalse(sidebarContainer.isHidden)
+        XCTAssertFalse(splitView.splitView(splitView, shouldHideDividerAt: 0))
+        XCTAssertGreaterThan(splitView.dividerThickness, 0)
         XCTAssertEqual(sidebarContainer.frame.width, widthBeforeCollapse, accuracy: 2.0)
 
         splitView.resetSidebarWidth()
