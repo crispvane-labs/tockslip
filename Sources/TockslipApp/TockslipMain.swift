@@ -256,7 +256,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
 
         conflictBannerLabel = NSTextField(labelWithString: "")
         conflictBannerLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
-        conflictBannerLabel.textColor = .systemOrange
+        conflictBannerLabel.textColor = .labelColor
         conflictBannerLabel.lineBreakMode = .byTruncatingMiddle
         conflictBannerLabel.isHidden = true
         conflictBannerLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -484,7 +484,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
 
     private func showBanner(_ message: String, isError: Bool = false) {
         conflictBannerLabel.stringValue = message
-        conflictBannerLabel.textColor = isError ? .systemRed : .systemOrange
+        conflictBannerLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: isError ? .bold : .medium)
+        conflictBannerLabel.textColor = .labelColor
         conflictBannerLabel.isHidden = false
     }
 

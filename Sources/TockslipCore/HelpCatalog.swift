@@ -225,7 +225,7 @@ public enum HelpCatalog {
             "",
             "- Live Recursive Folder & Open-File Watcher: Observes the vault root, visible subfolders (capped at 256 folders to bound file descriptors), and the currently open slip for in-place external edits (0.25 s debounce).",
             "- SHA-256 Collision Guard & Single Conflict Fork: Cleanly adopts external changes without rewriting disk when unchanged locally, never resurrects externally deleted files, and forks a single <= 98-byte ..._conflict_<HH_mm_ss>.md copy (rebound as active session) when both local and disk versions changed. Legacy non-UTF-8 files are never overwritten in place.",
-            "- Loud Save-Failure Banner & Emergency Recovery: If a cloud folder becomes unavailable or read-only, Tockslip displays a red NOT SAVED banner and writes an emergency local recovery copy under Application Support.",
+            "- Loud Save-Failure Banner & Emergency Recovery: If a cloud folder becomes unavailable or read-only, Tockslip displays a high-contrast NOT SAVED banner and writes an emergency local recovery copy under Application Support.",
             "- Bounded Boolean Search Parser: Master Search runs asynchronously off the main thread and fail-closes queries exceeding 2,048 UTF-8 bytes or 32 parenthesis nesting levels.",
             "- 5-Minute Rolling Local Recovery Snapshots (Cmd + Shift + R): Stored strictly in local Application Support (never uploaded) in path-hashed buckets; preview and restore non-destructively as a new slip.",
             "- Safe System Trash Delete (Cmd + Backspace): Moves slips to macOS System Trash via FileManager.trashItem.",

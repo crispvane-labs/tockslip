@@ -202,18 +202,24 @@ class TockslipParityUnitTest {
     }
 
     @Test
-    fun macosThemes_useAuthenticMacOsAquaAndDarkAquaColorSchemes() {
-        // Dark Aqua matches NSColor.textBackgroundColor (#1E1E1E), windowBackgroundColor (#282828), systemBlue (#0A84FF)
+    fun macosThemes_useHighContrastMonochromeBlackWhiteMacOsColorSchemes() {
+        // Dark Mode matches macOS Dark Aqua surfaces (#1E1E1E / #282828) with pure white (#FFFFFF) text & accents
         assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.background)
         assertEquals(Color(0xFF282828), TockslipMacDarkColors.surface)
-        assertEquals(Color(0xFF0A84FF), TockslipMacDarkColors.primary)
-        assertEquals(Color(0xFFF5F5F7), TockslipMacDarkColors.onBackground)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.primary)
+        assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.onPrimary)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.onBackground)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.error)
+        assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.onError)
 
-        // Light Aqua matches NSColor.textBackgroundColor (#FFFFFF), windowBackgroundColor (#F5F5F7), systemBlue (#007AFF)
+        // Light Mode matches macOS Light Aqua surfaces (#FFFFFF / #F5F5F7) with pure black (#000000) text & accents
         assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.background)
         assertEquals(Color(0xFFF5F5F7), TockslipMacLightColors.surface)
-        assertEquals(Color(0xFF007AFF), TockslipMacLightColors.primary)
-        assertEquals(Color(0xFF1D1D1F), TockslipMacLightColors.onBackground)
+        assertEquals(Color(0xFF000000), TockslipMacLightColors.primary)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.onPrimary)
+        assertEquals(Color(0xFF000000), TockslipMacLightColors.onBackground)
+        assertEquals(Color(0xFF000000), TockslipMacLightColors.error)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.onError)
     }
 
     @Test
