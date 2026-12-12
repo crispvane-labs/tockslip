@@ -16,8 +16,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.crispvane.tockslip.session.SlipEditorSession
 import org.crispvane.tockslip.storage.VaultRepository
+import org.crispvane.tockslip.widget.TockslipWidgetContract
 
 /**
  * Preserves the active [SlipEditorSession] across Activity configuration changes (rotation,
@@ -38,6 +40,7 @@ class TockslipViewModel(
         scope = sessionScope,
         pendingRestoreSlipId = savedState.get<String>(KEY_ACTIVE_SLIP_ID),
         onActiveSlipIdChanged = { id -> savedState[KEY_ACTIVE_SLIP_ID] = id },
+        onVaultChanged = { refreshWidgetsAsync() },
     )
 
     init {
@@ -54,10 +57,18 @@ class TockslipViewModel(
     fun setDarkModeEnabled(enabled: Boolean) {
         darkModeOverride = enabled
         uiPrefs.edit { putBoolean(KEY_DARK_MODE, enabled) }
+        refreshWidgetsAsync()
     }
 
     fun onSafFolderSelected(uri: Uri) {
         session.switchVault { repository.persistSafTreeUriString(uri.toString()) }
+            .invokeOnCompletion { refreshWidgetsAsync() }
+    }
+
+    private fun refreshWidgetsAsync() {
+        sessionScope.launch(Dispatchers.IO) {
+            TockslipWidgetContract.updateAllWidgets(getApplication())
+        }
     }
 
     override fun onCleared() {

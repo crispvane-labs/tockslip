@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Tockslip Contributors | SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <color name="widget_bg">#FF282828</color>
+    <color name="widget_card">#FF1E1E1E</color>
+    <color name="widget_accent">#FF0A84FF</color>
+    <color name="widget_text_primary">#FFF5F5F7</color>
+    <color name="widget_text_secondary">#FF98989D</color>
+    <color name="widget_on_accent">#FFFFFFFF</color>
+</resources>

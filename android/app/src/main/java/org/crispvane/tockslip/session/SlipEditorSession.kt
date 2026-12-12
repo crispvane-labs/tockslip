@@ -84,6 +84,7 @@ class SlipEditorSession(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private var pendingRestoreSlipId: String? = null,
     private val onActiveSlipIdChanged: (String?) -> Unit = {},
+    private val onVaultChanged: () -> Unit = {},
 ) {
     private class EditTarget(var slip: SlipRecord?) {
         var autoSlugPending: Boolean = false
@@ -171,6 +172,18 @@ class SlipEditorSession(
         if (current.id == target.slip?.id) return@launch
         switchTo(newSlip = current, text = current.content)
         banner = if (current.isNonUTF8Legacy) READ_ONLY_LEGACY_BANNER else null
+    }
+
+    /** Deep-link entry point used by Home Screen / Lock Screen widgets to open a specific slip ID. */
+    fun openSlipById(slipId: String) {
+        val resolvedId = resolveRenamedId(slipId)
+        val found = sessionRecords[resolvedId] ?: slips.firstOrNull { it.id == resolvedId }
+        if (found != null) {
+            openSlip(found)
+        } else {
+            pendingRestoreSlipId = slipId
+            refresh()
+        }
     }
 
     private fun resolveRenamedId(id: String): String {
@@ -413,6 +426,7 @@ class SlipEditorSession(
                             banner = null
                             focusTrigger += 1
                         }
+                        onVaultChanged()
                     }
                     is DeleteOutcome.Failed -> banner = "DELETE FAILED: ${res.reason}"
                 }
@@ -541,6 +555,7 @@ class SlipEditorSession(
             onActiveSlipIdChanged(saved.id)
             if (foregroundLiveSyncActive && uriChanged) rebindExternalObserver()
         }
+        onVaultChanged()
     }
 
     private fun scheduleAutoSlug(t: EditTarget) {

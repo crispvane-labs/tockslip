@@ -4,6 +4,7 @@
 package org.crispvane.tockslip
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
@@ -58,7 +59,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -94,6 +97,7 @@ import org.crispvane.tockslip.ui.OfflineHelpSheetContent
 import org.crispvane.tockslip.ui.SnapshotRecoverySheetContent
 import org.crispvane.tockslip.ui.TockslipTheme
 import org.crispvane.tockslip.ui.readClipboardAsPlainUtf8
+import org.crispvane.tockslip.widget.TockslipWidgetContract
 
 class MainActivity : ComponentActivity() {
     private val viewModel: TockslipViewModel by viewModels {
@@ -105,9 +109,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var openSearchTrigger by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleWidgetIntent(intent)
         setContent {
             val darkTheme = viewModel.darkModeOverride ?: isSystemInDarkTheme()
             DisposableEffect(darkTheme) {
@@ -129,12 +136,33 @@ class MainActivity : ComponentActivity() {
                 TockslipRootScreen(
                     session = viewModel.session,
                     darkTheme = darkTheme,
+                    openSearchTrigger = openSearchTrigger,
                     onToggleDarkMode = viewModel::setDarkModeEnabled,
                     currentSafTreeUri = {
                         viewModel.repository.getSafTreeUriString()?.let { runCatching { it.toUri() }.getOrNull() }
                     },
                     onSafFolderSelected = viewModel::onSafFolderSelected,
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetIntent(intent)
+    }
+
+    private fun handleWidgetIntent(incoming: Intent?) {
+        val action = incoming?.getStringExtra(TockslipWidgetContract.EXTRA_WIDGET_ACTION) ?: return
+        when (action) {
+            TockslipWidgetContract.ACTION_NEW_SLIP -> viewModel.session.startNewBlankSlip()
+            TockslipWidgetContract.ACTION_OPEN_SEARCH -> openSearchTrigger += 1
+            TockslipWidgetContract.ACTION_OPEN_SLIP -> {
+                val slipId = incoming.getStringExtra(TockslipWidgetContract.EXTRA_SLIP_ID)
+                if (!slipId.isNullOrBlank()) {
+                    viewModel.session.openSlipById(slipId)
+                }
             }
         }
     }
@@ -150,6 +178,7 @@ class MainActivity : ComponentActivity() {
 internal fun TockslipRootScreen(
     session: SlipEditorSession,
     darkTheme: Boolean,
+    openSearchTrigger: Int = 0,
     onToggleDarkMode: (Boolean) -> Unit,
     currentSafTreeUri: () -> Uri?,
     onSafFolderSelected: (Uri) -> Unit,
@@ -161,6 +190,9 @@ internal fun TockslipRootScreen(
     val notSavedBanner = session.banner
 
     var showSearchSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(openSearchTrigger) {
+        if (openSearchTrigger > 0) showSearchSheet = true
+    }
     var showHelpSheet by rememberSaveable { mutableStateOf(false) }
     var showSnapshotsSheet by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }

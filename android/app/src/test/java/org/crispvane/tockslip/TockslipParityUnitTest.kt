@@ -16,6 +16,8 @@ import org.crispvane.tockslip.ui.TockslipOfflineHelpCatalog
 import org.crispvane.tockslip.ui.enforcePlainTextNoVisualEmoji
 import org.crispvane.tockslip.ui.insertPlainTextAtSelection
 import org.crispvane.tockslip.ui.sanitizePlainPaste
+import org.crispvane.tockslip.widget.formatSlipWidgetSnippet
+import org.crispvane.tockslip.widget.formatSlipWidgetTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -212,6 +214,22 @@ class TockslipParityUnitTest {
         assertEquals(Color(0xFFF5F5F7), TockslipMacLightColors.surface)
         assertEquals(Color(0xFF007AFF), TockslipMacLightColors.primary)
         assertEquals(Color(0xFF1D1D1F), TockslipMacLightColors.onBackground)
+    }
+
+    @Test
+    fun widgetFormatters_extractLine1TitleAndBoundedPlainSnippet() {
+        val slip = SlipRecord(
+            id = "s1",
+            relativeFilename = "2026_12_Dec_01_00_00_PM_1_checklist.md",
+            content = "\n# Daily Checklist\n- Item A\n- Item B\n- Item C",
+            diskSha256 = "h1",
+            dateYmdInt = 20261212,
+        )
+        assertEquals("# Daily Checklist", formatSlipWidgetTitle(slip))
+        assertEquals("# Daily Checklist\n- Item A\n- Item B", formatSlipWidgetSnippet(slip, maxLines = 3))
+
+        val blankSlip = slip.copy(content = "   \n  ")
+        assertEquals("2026_12_Dec_01_00_00_PM_1_checklist.md", formatSlipWidgetTitle(blankSlip))
     }
 
     private fun sampleSlip(safUriString: String?): SlipRecord {

@@ -2,4 +2,10 @@
 <!-- Copyright 2026 Tockslip Contributors | SPDX-License-Identifier: Apache-2.0 -->
 <resources>
     <string name="app_name">Tockslip</string>
+    <string name="widget_quick_capture_label">Tockslip Quick Capture</string>
+    <string name="widget_quick_capture_desc">One-tap blank note capture and search for home screen and lock screen.</string>
+    <string name="widget_recent_slips_label">Tockslip Recent Slips</string>
+    <string name="widget_recent_slips_desc">Browse and open your most recent plain-text slips or capture a new note.</string>
+    <string name="widget_pinned_slip_label">Tockslip Pinned Slip</string>
+    <string name="widget_pinned_slip_desc">Pin a single plain-text Markdown slip to your home screen or lock screen.</string>
 </resources>

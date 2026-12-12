@@ -1,13 +1,13 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 7,
+  "version": 8,
   "metadata": {
-    "timestamp": "2026-12-12T01:26:00Z",
+    "timestamp": "2026-12-12T02:32:00Z",
     "component": {
       "type": "application",
       "name": "tockslip",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "licenses": [
         {
           "license": {
@@ -50,8 +50,8 @@
     {
       "type": "application",
       "name": "TockslipAndroid",
-      "version": "0.4.1",
-      "purl": "pkg:maven/org.crispvane/tockslip@0.4.1",
+      "version": "0.5.0",
+      "purl": "pkg:maven/org.crispvane/tockslip@0.5.0",
       "licenses": [
         {
           "license": {
@@ -102,6 +102,20 @@
         }
       ],
       "description": "AndroidX Baseline Profile installer for ART startup and DEX execution optimization."
+    },
+    {
+      "type": "library",
+      "name": "androidx.glance:glance-appwidget",
+      "version": "1.1.1",
+      "purl": "pkg:maven/androidx.glance/glance-appwidget@1.1.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "AndroidX Jetpack Glance AppWidget library for Home Screen and Lock Screen RemoteViews widgets."
     }
   ],
   "dependencies": [
@@ -112,12 +126,13 @@
       ]
     },
     {
-      "ref": "pkg:maven/org.crispvane/tockslip@0.4.1",
+      "ref": "pkg:maven/org.crispvane/tockslip@0.5.0",
       "dependsOn": [
         "pkg:cargo/tockslip-core@0.1.0",
         "pkg:maven/androidx.compose/compose-bom@2025.12.00",
         "pkg:maven/androidx.lifecycle/lifecycle-viewmodel-savedstate@2.8.7",
-        "pkg:maven/androidx.profileinstaller/profileinstaller@1.4.1"
+        "pkg:maven/androidx.profileinstaller/profileinstaller@1.4.1",
+        "pkg:maven/androidx.glance/glance-appwidget@1.1.1"
       ]
     },
     {

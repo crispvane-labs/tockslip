@@ -132,7 +132,7 @@ jobs:
           fi
           echo "OK: Zero-network manifest, 16 KB ELF, packaging exclusions, AAB size cap, and Zero-PII binary checks passed."
 
-      - name: Upload Unsigned CI Artifacts (Debug APK & Release AAB v0.4.1)
+      - name: Upload Unsigned CI Artifacts (Debug APK & Release AAB v0.5.0)
         uses: actions/upload-artifact@v4
         with:
           name: tockslip-android-ci-builds
