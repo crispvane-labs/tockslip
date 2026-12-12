@@ -25,10 +25,14 @@ private final class SearchGenerationCounter: @unchecked Sendable {
 
 @main
 @MainActor
-final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
+final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
     private static let bookmarkDefaultsKey = "TockslipSelectedFolderBookmarkV1"
     private static let darkModeDefaultsKey = "TockslipDarkModeOverrideV1"
+    private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
+    private static let toggleSidebarToolbarItemIdentifier = NSToolbarItem.Identifier("TockslipToggleSidebar")
     private var darkModeMenuItem: NSMenuItem?
+    private var toggleSidebarMenuItem: NSMenuItem?
+    private var toggleSidebarToolbarItem: NSToolbarItem?
 
     private var mainWindow: NSWindow!
     private var mainSplitView: TockslipResizableSplitView!
@@ -182,6 +186,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         mainWindow.contentMinSize = NSSize(width: 640, height: 420)
         mainWindow.center()
         mainWindow.title = "Tockslip — \(folderController.rootFolderURL.lastPathComponent)"
+        mainWindow.toolbarStyle = .unifiedCompact
+
+        let toolbar = NSToolbar(identifier: Self.mainToolbarIdentifier)
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        mainWindow.toolbar = toolbar
 
         mainSplitView = TockslipResizableSplitView(
             frame: initialRect,
@@ -196,7 +208,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 680))
 
         masterSearchField = NSSearchField()
-        masterSearchField.placeholderString = "Search (AND, OR, -, has:tag, -has:tag)"
+        masterSearchField.placeholderString = ""
         masterSearchField.delegate = self
         masterSearchField.translatesAutoresizingMaskIntoConstraints = false
         masterSearchField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
@@ -259,6 +271,10 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         editorTextView.autoresizingMask = [.width]
         editorTextView.onEscapeFocusExit = { [weak self] in
             guard let self else { return }
+            if self.mainSplitView.isLeadingCollapsed {
+                self.mainSplitView.toggleLeadingSidebar()
+                self.syncSidebarToggleUIState()
+            }
             self.mainWindow.makeFirstResponder(self.masterSearchField)
         }
 
@@ -289,7 +305,39 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
             trailing: editorContainer,
             initialLeadingWidth: 300
         )
+        syncSidebarToggleUIState()
         mainWindow.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - NSToolbarDelegate (Top-Left Toggle Sidebar Button)
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.toggleSidebarToolbarItemIdentifier]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.toggleSidebarToolbarItemIdentifier]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard itemIdentifier == Self.toggleSidebarToolbarItemIdentifier else { return nil }
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.label = "Toggle Sidebar"
+        item.paletteLabel = "Toggle Sidebar"
+        item.toolTip = "Hide Sidebar (⌥⌘S)"
+        item.isNavigational = true
+        item.image = NSImage(
+            systemSymbolName: "sidebar.left",
+            accessibilityDescription: "Toggle Sidebar"
+        )
+        item.target = self
+        item.action = #selector(handleToggleSidebar(_:))
+        toggleSidebarToolbarItem = item
+        return item
     }
 
     // MARK: - macOS Menu Bar + View Zoom + Snapshot Recovery + Offline Zero-PII `Help`
@@ -361,11 +409,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "View")
         let toggleSidebarItem = NSMenuItem(
-            title: "Toggle Notes Sidebar",
+            title: "Hide Notes Sidebar",
             action: #selector(handleToggleSidebar(_:)),
             keyEquivalent: "s"
         )
         toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
+        toggleSidebarMenuItem = toggleSidebarItem
         viewMenu.addItem(toggleSidebarItem)
 
         let resetSidebarItem = NSMenuItem(
@@ -453,10 +502,21 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
 
     @objc private func handleToggleSidebar(_ sender: Any?) {
         mainSplitView?.toggleLeadingSidebar()
+        syncSidebarToggleUIState()
+        if mainSplitView?.isLeadingCollapsed == true {
+            mainWindow.makeFirstResponder(editorTextView)
+        }
+    }
+
+    private func syncSidebarToggleUIState() {
+        let collapsed = mainSplitView?.isLeadingCollapsed ?? false
+        toggleSidebarMenuItem?.title = collapsed ? "Show Notes Sidebar" : "Hide Notes Sidebar"
+        toggleSidebarToolbarItem?.toolTip = collapsed ? "Show Sidebar (⌥⌘S)" : "Hide Sidebar (⌥⌘S)"
     }
 
     @objc private func handleResetSidebarWidth(_ sender: Any?) {
         mainSplitView?.resetSidebarWidth()
+        syncSidebarToggleUIState()
     }
 
     @objc private func handleZoomInFont(_ sender: Any?) {
@@ -512,6 +572,10 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSSear
     }
 
     @objc private func handleFocusMasterSearch(_ sender: Any?) {
+        if mainSplitView.isLeadingCollapsed {
+            mainSplitView.toggleLeadingSidebar()
+            syncSidebarToggleUIState()
+        }
         mainWindow.makeFirstResponder(masterSearchField)
     }
 

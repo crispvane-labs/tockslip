@@ -83,7 +83,6 @@ fun MasterSearchSheetContent(
             onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text("e.g. has:tag (koha OR alma) -draft") },
         )
         Spacer(Modifier.height(12.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -198,7 +197,7 @@ private fun OfflinePrivacyPolicyContent() {
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Version: 0.4.0 • Effective Date: 2026-12-12 • Publisher: Tockslip Contributors • License: Apache-2.0",
+            text = "Version: 0.4.1 • Effective Date: 2026-12-12 • Publisher: Tockslip Contributors • License: Apache-2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

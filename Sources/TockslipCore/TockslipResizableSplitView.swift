@@ -106,6 +106,10 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         isLeadingCollapsed.toggle()
         subviews[0].isHidden = isLeadingCollapsed
         applyLayoutForCurrentBounds(preferredLeadingWidth: lastExpandedLeadingWidth)
+        if !isLeadingCollapsed {
+            setPosition(lastExpandedLeadingWidth, ofDividerAt: 0)
+        }
+        layoutSubtreeIfNeeded()
         needsDisplay = true
     }
 
@@ -118,7 +122,8 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         guard totalW > 0, totalH > 0 else { return }
 
         if isLeadingCollapsed || leading.isHidden {
-            leading.frame = NSRect(x: 0, y: 0, width: 0, height: totalH)
+            let preservedW = max(minimumLeadingWidth, lastExpandedLeadingWidth)
+            leading.frame = NSRect(x: -preservedW, y: 0, width: preservedW, height: totalH)
             trailing.frame = NSRect(x: 0, y: 0, width: totalW, height: totalH)
             return
         }

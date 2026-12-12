@@ -402,7 +402,6 @@ internal fun TockslipRootScreen(
                             onValueChange = { inNoteFindQuery = it },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("Find in note (literal)") },
                         )
                         Text(
                             text = "$inNoteMatchCount",
