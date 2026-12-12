@@ -362,33 +362,35 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
     private func buildMainMenu() {
         let mainMenu = NSMenu()
 
-        // App Menu
+        // App Menu (pinned leftmost by macOS as "Tockslip")
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Tockslip", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-
-        let settingsMenuItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
-        let settingsMenu = NSMenu(title: "Settings")
-        let switchLightDarkItem = NSMenuItem(
-            title: "Switch Light/Dark modes",
-            action: #selector(handleToggleDarkMode(_:)),
-            keyEquivalent: "d"
-        )
-        switchLightDarkItem.keyEquivalentModifierMask = [.command, .option]
-        darkModeMenuItem = switchLightDarkItem
-        settingsMenu.addItem(switchLightDarkItem)
-        settingsMenuItem.submenu = settingsMenu
-        appMenu.addItem(settingsMenuItem)
-
-        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tockslip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
+        // Edit & Search Menu
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste Plain Text", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+
+        let inNoteFind = NSMenuItem(title: "Find in Current Slip…", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "f")
+        inNoteFind.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+        editMenu.addItem(inNoteFind)
+
+        let masterSearch = NSMenuItem(title: "Master Boolean Search All Slips…", action: #selector(handleFocusMasterSearch(_:)), keyEquivalent: "F")
+        masterSearch.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(masterSearch)
+
         // File Menu
-        let fileMenuItem = NSMenuItem()
-        mainMenu.addItem(fileMenuItem)
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "New Unique Slip", action: #selector(handleNewSlipCommand(_:)), keyEquivalent: "n")
         fileMenu.addItem(withTitle: "Select Notes Folder…", action: #selector(handleSelectFolderCommand(_:)), keyEquivalent: "o")
@@ -412,63 +414,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         )
         trashItem.keyEquivalentModifierMask = [.command]
         fileMenu.addItem(trashItem)
-        fileMenuItem.submenu = fileMenu
-
-        // Edit & Search Menu
-        let editMenuItem = NSMenuItem()
-        mainMenu.addItem(editMenuItem)
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste Plain Text", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editMenu.addItem(.separator())
-
-        let inNoteFind = NSMenuItem(title: "Find in Current Slip…", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "f")
-        inNoteFind.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
-        editMenu.addItem(inNoteFind)
-
-        let masterSearch = NSMenuItem(title: "Master Boolean Search All Slips…", action: #selector(handleFocusMasterSearch(_:)), keyEquivalent: "F")
-        masterSearch.keyEquivalentModifierMask = [.command, .shift]
-        editMenu.addItem(masterSearch)
-        editMenuItem.submenu = editMenu
-
-        // View Menu (WCAG 2.2 AA SF Mono Font Zoom + Sidebar Toggle & Reset)
-        let viewMenuItem = NSMenuItem()
-        mainMenu.addItem(viewMenuItem)
-        let viewMenu = NSMenu(title: "View")
-        let toggleSidebarItem = NSMenuItem(
-            title: "Hide Notes Sidebar",
-            action: #selector(handleToggleSidebar(_:)),
-            keyEquivalent: "s"
-        )
-        toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
-        toggleSidebarMenuItem = toggleSidebarItem
-        viewMenu.addItem(toggleSidebarItem)
-
-        let resetSidebarItem = NSMenuItem(
-            title: "Reset Sidebar Width",
-            action: #selector(handleResetSidebarWidth(_:)),
-            keyEquivalent: "0"
-        )
-        resetSidebarItem.keyEquivalentModifierMask = [.command, .option]
-        viewMenu.addItem(resetSidebarItem)
-        viewMenu.addItem(.separator())
-
-        viewMenu.addItem(withTitle: "Zoom In Font", action: #selector(handleZoomInFont(_:)), keyEquivalent: "+")
-        let eqZoom = NSMenuItem(title: "Zoom In Font (Alternate)", action: #selector(handleZoomInFont(_:)), keyEquivalent: "=")
-        eqZoom.isAlternate = true
-        viewMenu.addItem(eqZoom)
-        viewMenu.addItem(withTitle: "Zoom Out Font", action: #selector(handleZoomOutFont(_:)), keyEquivalent: "-")
-        viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
-        viewMenuItem.submenu = viewMenu
 
         // Help Menu (Static Zero-PII Typed Search Operator Catalog + Features & Usage Guide)
-        let helpMenuItem = NSMenuItem()
-        mainMenu.addItem(helpMenuItem)
         let helpMenu = NSMenu(title: "Help")
         helpMenu.addItem(
             withTitle: "Search Operators & Commands Reference",
@@ -497,7 +444,54 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         }
         insertSubmenuItem.submenu = insertSubmenu
         helpMenu.addItem(insertSubmenuItem)
-        helpMenuItem.submenu = helpMenu
+
+        // Settings Menu (Top-level on same menu bar row as Help)
+        let settingsMenu = NSMenu(title: "Settings")
+        let switchLightDarkItem = NSMenuItem(
+            title: "Switch Light/Dark modes",
+            action: #selector(handleToggleDarkMode(_:)),
+            keyEquivalent: "d"
+        )
+        switchLightDarkItem.keyEquivalentModifierMask = [.command, .option]
+        darkModeMenuItem = switchLightDarkItem
+        settingsMenu.addItem(switchLightDarkItem)
+
+        // View Menu (WCAG 2.2 AA SF Mono Font Zoom + Sidebar Toggle & Reset)
+        let viewMenu = NSMenu(title: "View")
+        let toggleSidebarItem = NSMenuItem(
+            title: "Hide Notes Sidebar",
+            action: #selector(handleToggleSidebar(_:)),
+            keyEquivalent: "s"
+        )
+        toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
+        toggleSidebarMenuItem = toggleSidebarItem
+        viewMenu.addItem(toggleSidebarItem)
+
+        let resetSidebarItem = NSMenuItem(
+            title: "Reset Sidebar Width",
+            action: #selector(handleResetSidebarWidth(_:)),
+            keyEquivalent: "0"
+        )
+        resetSidebarItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(resetSidebarItem)
+        viewMenu.addItem(.separator())
+
+        viewMenu.addItem(withTitle: "Zoom In Font", action: #selector(handleZoomInFont(_:)), keyEquivalent: "+")
+        let eqZoom = NSMenuItem(title: "Zoom In Font (Alternate)", action: #selector(handleZoomInFont(_:)), keyEquivalent: "=")
+        eqZoom.isAlternate = true
+        viewMenu.addItem(eqZoom)
+        viewMenu.addItem(withTitle: "Zoom Out Font", action: #selector(handleZoomOutFont(_:)), keyEquivalent: "-")
+        viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
+
+        // Sort all top-level menus on the same row as Help alphabetically: Edit, File, Help, Settings, View
+        let topLevelMenus = [editMenu, fileMenu, helpMenu, settingsMenu, viewMenu].sorted {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+        for menu in topLevelMenus {
+            let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            mainMenu.addItem(item)
+        }
 
         NSApp.mainMenu = mainMenu
         NSApp.helpMenu = helpMenu
