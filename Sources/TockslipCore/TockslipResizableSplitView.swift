@@ -169,6 +169,10 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         false
     }
 
+    public override var dividerColor: NSColor {
+        TockslipMonochromePalette.outline
+    }
+
     public func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
         isLeadingCollapsed
     }

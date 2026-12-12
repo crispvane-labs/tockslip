@@ -204,25 +204,27 @@ class TockslipParityUnitTest {
 
     @Test
     fun macosThemes_useHighContrastMonochromeBlackWhiteMacOsColorSchemes() {
-        // Dark Mode matches macOS Dark Aqua surfaces (#1E1E1E / #282828) with pure white (#FFFFFF) text & accents
-        assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.background)
-        assertEquals(Color(0xFF282828), TockslipMacDarkColors.surface)
+        // Dark Mode uses pure black (#000000) surfaces with pure white (#FFFFFF) text, accents, and outlines
+        assertEquals(Color(0xFF000000), TockslipMacDarkColors.background)
+        assertEquals(Color(0xFF000000), TockslipMacDarkColors.surface)
         assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.primary)
-        assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.onPrimary)
+        assertEquals(Color(0xFF000000), TockslipMacDarkColors.onPrimary)
         assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.onBackground)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.outline)
         assertEquals(Color(0xFFFFFFFF), TockslipMacDarkColors.error)
-        assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.onError)
+        assertEquals(Color(0xFF000000), TockslipMacDarkColors.onError)
 
-        // Light Mode matches macOS Light Aqua surfaces (#FFFFFF / #F5F5F7) with pure black (#000000) text & accents
+        // Light Mode uses pure white (#FFFFFF) surfaces with pure black (#000000) text, accents, and outlines
         assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.background)
-        assertEquals(Color(0xFFF5F5F7), TockslipMacLightColors.surface)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.surface)
         assertEquals(Color(0xFF000000), TockslipMacLightColors.primary)
         assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.onPrimary)
         assertEquals(Color(0xFF000000), TockslipMacLightColors.onBackground)
+        assertEquals(Color(0xFF000000), TockslipMacLightColors.outline)
         assertEquals(Color(0xFF000000), TockslipMacLightColors.error)
         assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.onError)
 
-        // Create New Note (+) button uses dedicated macOS systemBlue in Dark (#0A84FF) and Light (#007AFF) modes
+        // Create New Note (+) button is the sole blue element: macOS systemBlue in Dark (#0A84FF) and Light (#007AFF)
         assertEquals(Color(0xFF0A84FF), tockslipNewNoteButtonColor(darkTheme = true))
         assertEquals(Color(0xFF007AFF), tockslipNewNoteButtonColor(darkTheme = false))
     }

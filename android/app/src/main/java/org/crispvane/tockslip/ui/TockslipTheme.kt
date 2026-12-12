@@ -10,41 +10,54 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// High-contrast monochrome black/white colour schemes matching macOS Dark Aqua & Light Aqua
-// (colour-blind and vision-impaired accessible: zero chromatic blue/red text or accents).
+// Strict pure black/white colour schemes for maximum readability and accessibility
+// across Dark Mode (#000000 / #FFFFFF) and Light Mode (#FFFFFF / #000000),
+// paired with crisp monochrome outlines on all bars, menus, dialogs, fields, and widgets.
 internal val TockslipMacDarkColors = darkColorScheme(
-    primary = Color(0xFFFFFFFF),          // Pure white text, ATX headers, cursor, badges, controls (Dark Mode)
-    onPrimary = Color(0xFF1E1E1E),        // High-contrast dark charcoal on white controls/buttons
-    secondary = Color(0xFFE5E5EA),        // Neutral light monochrome accent
-    onSecondary = Color(0xFF1E1E1E),
-    tertiary = Color(0xFFD1D1D6),
-    onTertiary = Color(0xFF1E1E1E),
-    background = Color(0xFF1E1E1E),       // macOS NSColor.textBackgroundColor (Dark Aqua)
-    onBackground = Color(0xFFFFFFFF),     // Pure white body text (16.4:1 AAA contrast)
-    surface = Color(0xFF282828),          // macOS NSColor.windowBackgroundColor (Dark Aqua)
+    primary = Color(0xFFFFFFFF),          // Pure white text, ATX headers, cursor, badges, controls
+    onPrimary = Color(0xFF000000),        // Pure black on white controls
+    secondary = Color(0xFFFFFFFF),
+    onSecondary = Color(0xFF000000),
+    tertiary = Color(0xFFFFFFFF),
+    onTertiary = Color(0xFF000000),
+    background = Color(0xFF000000),       // Pure black canvas (21:1 WCAG AAA with #FFFFFF)
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF000000),          // Pure black bars, menus, sheets, dialogs
     onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF3A3A3C),   // macOS elevated control surface (Dark Aqua)
-    onSurfaceVariant = Color(0xFFB5B5BA), // High-contrast neutral secondary text (>7:1 AAA on #282828)
-    outline = Color(0xFF636366),
-    error = Color(0xFFFFFFFF),            // High-contrast inverted monochrome banner (colour-blind safe)
-    onError = Color(0xFF1E1E1E),
+    surfaceVariant = Color(0xFF000000),
+    onSurfaceVariant = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF000000),
+    surfaceContainer = Color(0xFF000000),
+    surfaceContainerHigh = Color(0xFF000000),
+    surfaceContainerHighest = Color(0xFF000000),
+    outline = Color(0xFFFFFFFF),          // Crisp white outlines for readability on pure black
+    outlineVariant = Color(0xFF555555),   // Monochrome list dividers
+    error = Color(0xFFFFFFFF),            // High-contrast inverted monochrome banner
+    onError = Color(0xFF000000),
 )
 
 internal val TockslipMacLightColors = lightColorScheme(
-    primary = Color(0xFF000000),          // Pure black text, ATX headers, cursor, badges, controls (Light Mode)
-    onPrimary = Color(0xFFFFFFFF),        // Pure white on black controls/buttons
-    secondary = Color(0xFF2C2C2E),        // Neutral dark monochrome accent
+    primary = Color(0xFF000000),          // Pure black text, ATX headers, cursor, badges, controls
+    onPrimary = Color(0xFFFFFFFF),        // Pure white on black controls
+    secondary = Color(0xFF000000),
     onSecondary = Color(0xFFFFFFFF),
-    tertiary = Color(0xFF48484A),
+    tertiary = Color(0xFF000000),
     onTertiary = Color(0xFFFFFFFF),
-    background = Color(0xFFFFFFFF),       // macOS NSColor.textBackgroundColor (Light Aqua)
-    onBackground = Color(0xFF000000),     // Pure black body text (21:1 AAA contrast)
-    surface = Color(0xFFF5F5F7),          // macOS NSColor.windowBackgroundColor (Light Aqua)
+    background = Color(0xFFFFFFFF),       // Pure white canvas (21:1 WCAG AAA with #000000)
+    onBackground = Color(0xFF000000),
+    surface = Color(0xFFFFFFFF),          // Pure white bars, menus, sheets, dialogs
     onSurface = Color(0xFF000000),
-    surfaceVariant = Color(0xFFE5E5EA),   // macOS control surface (Light Aqua)
-    onSurfaceVariant = Color(0xFF48484A), // High-contrast neutral secondary text (>8:1 AAA on #F5F5F7)
-    outline = Color(0xFF8E8E93),
-    error = Color(0xFF000000),            // High-contrast inverted monochrome banner (21:1 AAA, colour-blind safe)
+    surfaceVariant = Color(0xFFFFFFFF),
+    onSurfaceVariant = Color(0xFF000000),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFFFFFFF),
+    outline = Color(0xFF000000),          // Crisp black outlines for readability on pure white
+    outlineVariant = Color(0xFFB0B0B0),   // Monochrome list dividers
+    error = Color(0xFF000000),            // High-contrast inverted monochrome banner
     onError = Color(0xFFFFFFFF),
 )
 

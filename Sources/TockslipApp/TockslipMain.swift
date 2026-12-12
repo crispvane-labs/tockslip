@@ -187,6 +187,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         mainWindow.center()
         mainWindow.title = "Tockslip — \(folderController.rootFolderURL.lastPathComponent)"
         mainWindow.toolbarStyle = .unifiedCompact
+        mainWindow.backgroundColor = TockslipMonochromePalette.background
 
         let toolbar = NSToolbar(identifier: Self.mainToolbarIdentifier)
         toolbar.delegate = self
@@ -206,10 +207,18 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         mainSplitView.autoresizingMask = [.width, .height]
 
         let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 680))
+        sidebarContainer.wantsLayer = true
 
         masterSearchField = NSSearchField()
         masterSearchField.placeholderString = ""
         masterSearchField.delegate = self
+        masterSearchField.focusRingType = .none
+        masterSearchField.drawsBackground = true
+        masterSearchField.backgroundColor = TockslipMonochromePalette.background
+        masterSearchField.textColor = TockslipMonochromePalette.foreground
+        masterSearchField.wantsLayer = true
+        masterSearchField.layer?.borderWidth = 1
+        masterSearchField.layer?.cornerRadius = 6
         masterSearchField.translatesAutoresizingMaskIntoConstraints = false
         masterSearchField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         masterSearchField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
@@ -218,7 +227,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         notesTableView = NSTableView()
         notesTableView.headerView = nil
         notesTableView.rowHeight = 28
-        notesTableView.style = .sourceList
+        notesTableView.style = .plain
+        notesTableView.backgroundColor = TockslipMonochromePalette.background
+        notesTableView.focusRingType = .none
         notesTableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SlipColumn"))
         col.title = "Slips"
@@ -233,6 +244,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         let tableScroll = NSScrollView()
         tableScroll.documentView = notesTableView
         tableScroll.hasVerticalScroller = true
+        tableScroll.drawsBackground = true
+        tableScroll.backgroundColor = TockslipMonochromePalette.background
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
 
         sidebarContainer.addSubview(masterSearchField)
@@ -253,10 +266,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         ])
 
         let editorContainer = NSView(frame: NSRect(x: 0, y: 0, width: 739, height: 680))
+        editorContainer.wantsLayer = true
 
         conflictBannerLabel = NSTextField(labelWithString: "")
         conflictBannerLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
-        conflictBannerLabel.textColor = .labelColor
+        conflictBannerLabel.textColor = TockslipMonochromePalette.foreground
+        conflictBannerLabel.drawsBackground = true
+        conflictBannerLabel.backgroundColor = TockslipMonochromePalette.background
         conflictBannerLabel.lineBreakMode = .byTruncatingMiddle
         conflictBannerLabel.isHidden = true
         conflictBannerLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -282,7 +298,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         editorScroll.documentView = editorTextView
         editorScroll.hasVerticalScroller = true
         editorScroll.drawsBackground = true
-        editorScroll.backgroundColor = .textBackgroundColor
+        editorScroll.backgroundColor = TockslipMonochromePalette.background
         editorScroll.translatesAutoresizingMaskIntoConstraints = false
 
         editorContainer.addSubview(conflictBannerLabel)
@@ -306,6 +322,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
             initialLeadingWidth: 300
         )
         syncSidebarToggleUIState()
+        refreshMonochromeChrome(isDark: isEffectiveDarkAppearance())
         mainWindow.makeKeyAndOrderFront(nil)
     }
 
@@ -485,7 +502,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
     private func showBanner(_ message: String, isError: Bool = false) {
         conflictBannerLabel.stringValue = message
         conflictBannerLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: isError ? .bold : .medium)
-        conflictBannerLabel.textColor = .labelColor
+        conflictBannerLabel.textColor = TockslipMonochromePalette.foreground
         conflictBannerLabel.isHidden = false
     }
 
@@ -548,6 +565,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
             isDark = isEffectiveDarkAppearance()
         }
         darkModeMenuItem?.state = isDark ? .on : .off
+        refreshMonochromeChrome(isDark: isDark)
     }
 
     @objc private func handleToggleDarkMode(_ sender: Any?) {
@@ -555,7 +573,25 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         UserDefaults.standard.set(nextDark, forKey: Self.darkModeDefaultsKey)
         NSApp.appearance = NSAppearance(named: nextDark ? .darkAqua : .aqua)
         darkModeMenuItem?.state = nextDark ? .on : .off
+        refreshMonochromeChrome(isDark: nextDark)
         editorTextView.applyTwoPrimitiveStyling()
+    }
+
+    private func refreshMonochromeChrome(isDark: Bool) {
+        let bgCG: CGColor = isDark ? NSColor.black.cgColor : NSColor.white.cgColor
+        let outlineCG: CGColor = isDark ? NSColor.white.cgColor : NSColor.black.cgColor
+        mainWindow?.backgroundColor = isDark ? .black : .white
+        if let splitSubviews = mainSplitView?.subviews {
+            for pane in splitSubviews {
+                pane.wantsLayer = true
+                pane.layer?.backgroundColor = bgCG
+            }
+        }
+        masterSearchField?.layer?.backgroundColor = bgCG
+        masterSearchField?.layer?.borderColor = outlineCG
+        masterSearchField?.layer?.borderWidth = 1
+        mainSplitView?.needsDisplay = true
+        notesTableView?.needsDisplay = true
     }
 
     private func startNewEmptySlipSession() {

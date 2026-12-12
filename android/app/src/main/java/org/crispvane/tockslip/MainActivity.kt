@@ -15,7 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
@@ -48,6 +51,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -57,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -314,8 +319,10 @@ internal fun TockslipRootScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
+                            .padding(end = 4.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
                             .clickable(onClickLabel = "Sync vault now") { session.forceSyncNow() }
-                            .padding(end = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                     Box {
                         IconButton(
@@ -330,6 +337,8 @@ internal fun TockslipRootScreen(
                         DropdownMenu(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Master Search") },
@@ -383,6 +392,14 @@ internal fun TockslipRootScreen(
                                     Switch(
                                         checked = darkTheme,
                                         onCheckedChange = null,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                            checkedBorderColor = MaterialTheme.colorScheme.outline,
+                                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                            uncheckedTrackColor = MaterialTheme.colorScheme.surface,
+                                            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                                        ),
                                     )
                                 },
                                 modifier = Modifier.testTag("dark-mode-toggle"),
@@ -468,32 +485,41 @@ internal fun TockslipRootScreen(
                         )
                     }
                 }
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
         },
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledIconButton(
-                        onClick = { startNewBlankSlip() },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = tockslipNewNoteButtonColor(darkTheme),
-                            contentColor = Color.White,
-                        ),
-                        modifier = Modifier.testTag("new-slip-button"),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Create new note")
+                        FilledIconButton(
+                            onClick = { startNewBlankSlip() },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = tockslipNewNoteButtonColor(darkTheme),
+                                contentColor = Color.White,
+                            ),
+                            modifier = Modifier.testTag("new-slip-button"),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Create new note")
+                        }
                     }
                 }
             }
@@ -509,7 +535,12 @@ internal fun TockslipRootScreen(
     }
 
     if (showSearchSheet) {
-        ModalBottomSheet(onDismissRequest = { showSearchSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showSearchSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
             MasterSearchSheetContent(
                 query = session.searchQuery,
                 onQueryChange = session::onSearchQueryChange,
@@ -523,7 +554,12 @@ internal fun TockslipRootScreen(
     }
 
     if (showSnapshotsSheet) {
-        ModalBottomSheet(onDismissRequest = { showSnapshotsSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showSnapshotsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
             SnapshotRecoverySheetContent(
                 snapshots = session.snapshots,
                 onRestoreSnapshot = { entry: SnapshotEntry ->
@@ -535,7 +571,12 @@ internal fun TockslipRootScreen(
     }
 
     if (showHelpSheet) {
-        ModalBottomSheet(onDismissRequest = { showHelpSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showHelpSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
             OfflineHelpSheetContent()
         }
     }
@@ -543,6 +584,10 @@ internal fun TockslipRootScreen(
     if (showRenameDialog && activeSlip != null) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(28.dp)),
             title = { Text("Rename Slip") },
             text = {
                 Column {
@@ -580,6 +625,10 @@ internal fun TockslipRootScreen(
     if (showDeleteConfirm && activeSlip != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(28.dp)),
             title = { Text("Delete Slip Safely?") },
             text = {
                 Text("A recovery snapshot of ${activeSlip.relativeFilename} will be saved locally before removing it.")

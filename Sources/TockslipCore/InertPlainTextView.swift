@@ -4,6 +4,21 @@
 import AppKit
 import Foundation
 
+/// High-contrast pure black/white monochrome palette for macOS Light Aqua and Dark Aqua.
+public enum TockslipMonochromePalette {
+    public static let background = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
+    }
+
+    public static let foreground = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .black
+    }
+
+    public static let outline = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .black
+    }
+}
+
 /// Hardened 2-Primitive AppKit `NSTextView` (Gates 4, 5, 13, 15, 16, 18, 19, 21):
 /// - `SF Mono` 1.6x line height (anti-homograph clarity, `PingFang` CJK cascade)
 /// - Strictly 2 visual styles: Plain UTF-8 Text + ATX Headers (`H1`–`H6`)
@@ -71,9 +86,9 @@ public final class InertPlainTextView: NSTextView {
 
         linkTextAttributes = [:]
         drawsBackground = true
-        backgroundColor = .textBackgroundColor
-        textColor = .textColor
-        insertionPointColor = .labelColor
+        backgroundColor = TockslipMonochromePalette.background
+        textColor = TockslipMonochromePalette.foreground
+        insertionPointColor = TockslipMonochromePalette.foreground
         textContainerInset = NSSize(width: 32, height: 28)
 
         let bodyFont = Self.bodyMonospaceFont(size: currentBodyFontSize)
@@ -82,7 +97,7 @@ public final class InertPlainTextView: NSTextView {
         defaultParagraphStyle = paragraph
         typingAttributes = [
             .font: bodyFont,
-            .foregroundColor: NSColor.textColor,
+            .foregroundColor: TockslipMonochromePalette.foreground,
             .paragraphStyle: paragraph
         ]
 
@@ -96,7 +111,7 @@ public final class InertPlainTextView: NSTextView {
     public func configureForScrollView(_ scrollView: NSScrollView) {
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = TockslipMonochromePalette.background
 
         let contentSize = scrollView.contentSize
         let width = max(contentSize.width, 320)
@@ -304,7 +319,7 @@ public final class InertPlainTextView: NSTextView {
         storage.setAttributes(
             [
                 .font: bodyFont,
-                .foregroundColor: NSColor.textColor,
+                .foregroundColor: TockslipMonochromePalette.foreground,
                 .paragraphStyle: paragraph
             ],
             range: fullRange
@@ -315,7 +330,7 @@ public final class InertPlainTextView: NSTextView {
                 storage.addAttributes(
                     [
                         .font: Self.headerMonospaceFont(level: header.level, baseBodySize: currentBodyFontSize),
-                        .foregroundColor: NSColor.labelColor
+                        .foregroundColor: TockslipMonochromePalette.foreground
                     ],
                     range: header.nsRange
                 )
@@ -325,7 +340,7 @@ public final class InertPlainTextView: NSTextView {
 
         typingAttributes = [
             .font: bodyFont,
-            .foregroundColor: NSColor.textColor,
+            .foregroundColor: TockslipMonochromePalette.foreground,
             .paragraphStyle: paragraph
         ]
     }
