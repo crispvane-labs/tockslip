@@ -16,6 +16,7 @@ import org.crispvane.tockslip.ui.TockslipOfflineHelpCatalog
 import org.crispvane.tockslip.ui.enforcePlainTextNoVisualEmoji
 import org.crispvane.tockslip.ui.insertPlainTextAtSelection
 import org.crispvane.tockslip.ui.sanitizePlainPaste
+import org.crispvane.tockslip.ui.tockslipNewNoteButtonColor
 import org.crispvane.tockslip.widget.formatSlipWidgetSnippet
 import org.crispvane.tockslip.widget.formatSlipWidgetTitle
 import org.junit.Assert.assertEquals
@@ -220,6 +221,10 @@ class TockslipParityUnitTest {
         assertEquals(Color(0xFF000000), TockslipMacLightColors.onBackground)
         assertEquals(Color(0xFF000000), TockslipMacLightColors.error)
         assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.onError)
+
+        // Create New Note (+) button uses dedicated macOS systemBlue in Dark (#0A84FF) and Light (#007AFF) modes
+        assertEquals(Color(0xFF0A84FF), tockslipNewNoteButtonColor(darkTheme = true))
+        assertEquals(Color(0xFF007AFF), tockslipNewNoteButtonColor(darkTheme = false))
     }
 
     @Test

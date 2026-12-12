@@ -48,6 +48,14 @@ internal val TockslipMacLightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF),
 )
 
+// Dedicated macOS systemBlue background tokens for the primary Create New Note (+) button
+// while keeping all text, headers, badges, and surfaces strictly monochrome black/white.
+internal val TockslipMacDarkBlue = Color(0xFF0A84FF)   // macOS systemBlue (Dark Aqua)
+internal val TockslipMacLightBlue = Color(0xFF007AFF)  // macOS systemBlue (Light Aqua)
+
+internal fun tockslipNewNoteButtonColor(darkTheme: Boolean): Color =
+    if (darkTheme) TockslipMacDarkBlue else TockslipMacLightBlue
+
 @Composable
 fun TockslipTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

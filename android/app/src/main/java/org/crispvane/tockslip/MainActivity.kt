@@ -47,8 +47,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -68,6 +70,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -97,6 +100,7 @@ import org.crispvane.tockslip.ui.OfflineHelpSheetContent
 import org.crispvane.tockslip.ui.SnapshotRecoverySheetContent
 import org.crispvane.tockslip.ui.TockslipTheme
 import org.crispvane.tockslip.ui.readClipboardAsPlainUtf8
+import org.crispvane.tockslip.ui.tockslipNewNoteButtonColor
 import org.crispvane.tockslip.widget.TockslipWidgetContract
 
 class MainActivity : ComponentActivity() {
@@ -481,8 +485,12 @@ internal fun TockslipRootScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
+                    FilledIconButton(
                         onClick = { startNewBlankSlip() },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = tockslipNewNoteButtonColor(darkTheme),
+                            contentColor = Color.White,
+                        ),
                         modifier = Modifier.testTag("new-slip-button"),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Create new note")
