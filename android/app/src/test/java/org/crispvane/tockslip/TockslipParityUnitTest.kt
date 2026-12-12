@@ -3,6 +3,7 @@
 
 package org.crispvane.tockslip
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.crispvane.tockslip.session.parseTimestampAndSeqComponents
@@ -201,16 +202,16 @@ class TockslipParityUnitTest {
     @Test
     fun macosThemes_useAuthenticMacOsAquaAndDarkAquaColorSchemes() {
         // Dark Aqua matches NSColor.textBackgroundColor (#1E1E1E), windowBackgroundColor (#282828), systemBlue (#0A84FF)
-        assertEquals(0xFF1E1E1EL, TockslipMacDarkColors.background.value.toLong() shr 32)
-        assertEquals(0xFF282828L, TockslipMacDarkColors.surface.value.toLong() shr 32)
-        assertEquals(0xFF0A84FFL, TockslipMacDarkColors.primary.value.toLong() shr 32)
-        assertEquals(0xFFF5F5F7L, TockslipMacDarkColors.onBackground.value.toLong() shr 32)
+        assertEquals(Color(0xFF1E1E1E), TockslipMacDarkColors.background)
+        assertEquals(Color(0xFF282828), TockslipMacDarkColors.surface)
+        assertEquals(Color(0xFF0A84FF), TockslipMacDarkColors.primary)
+        assertEquals(Color(0xFFF5F5F7), TockslipMacDarkColors.onBackground)
 
         // Light Aqua matches NSColor.textBackgroundColor (#FFFFFF), windowBackgroundColor (#F5F5F7), systemBlue (#007AFF)
-        assertEquals(0xFFFFFFFFL, TockslipMacLightColors.background.value.toLong() shr 32)
-        assertEquals(0xFFF5F5F7L, TockslipMacLightColors.surface.value.toLong() shr 32)
-        assertEquals(0xFF007AFFL, TockslipMacLightColors.primary.value.toLong() shr 32)
-        assertEquals(0xFF1D1D1FL, TockslipMacLightColors.onBackground.value.toLong() shr 32)
+        assertEquals(Color(0xFFFFFFFF), TockslipMacLightColors.background)
+        assertEquals(Color(0xFFF5F5F7), TockslipMacLightColors.surface)
+        assertEquals(Color(0xFF007AFF), TockslipMacLightColors.primary)
+        assertEquals(Color(0xFF1D1D1F), TockslipMacLightColors.onBackground)
     }
 
     private fun sampleSlip(safUriString: String?): SlipRecord {
