@@ -60,3 +60,8 @@ Write operators with **no space after `:` or `-`**. Plain-text tags are written 
 ## License & Brand Notice
 
 Licensed under the **Apache License, Version 2.0** (`LICENSE`). Project name and branding are reserved per `TRADEMARK_NOTICE.md`. Coordinated vulnerability reporting follows `SECURITY.md` (EU CRA Article 14 aligned).
+
+## Official Website & Legal Documentation
+
+- **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)
+- **Privacy Policy:** [https://www.crispvanelabs.com/tockslip-privacy](https://www.crispvanelabs.com/tockslip-privacy)
