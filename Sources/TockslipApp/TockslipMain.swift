@@ -25,7 +25,7 @@ private final class SearchGenerationCounter: @unchecked Sendable {
 
 @main
 @MainActor
-final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
+final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
     private static let bookmarkDefaultsKey = "TockslipSelectedFolderBookmarkV1"
     private static let darkModeDefaultsKey = "TockslipDarkModeOverrideV1"
     private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
@@ -38,6 +38,11 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
     private var mainSplitView: TockslipResizableSplitView!
     private var helpWindow: NSWindow?
     private var featuresGuideWindow: NSWindow?
+    private var shortcutKeysGuideWindow: NSWindow?
+    private var shortcutKeysGuideTextView: InertPlainTextView?
+    private var shortcutSettingsWindow: NSWindow?
+    private var shortcutSettingsTableView: NSTableView?
+    private var shortcutSettingsStatusLabel: NSTextField?
     private var snapshotsWindow: NSWindow?
     private var snapshotsTableView: NSTableView?
     private var snapshotPreviewView: InertPlainTextView?
@@ -45,6 +50,11 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
     private var notesTableView: NSTableView!
     private var editorTextView: InertPlainTextView!
     private var conflictBannerLabel: NSTextField!
+
+    private let shortcutStore = ShortcutKeyStore()
+    private var menuItemsByAction: [TockslipShortcutAction: NSMenuItem] = [:]
+    private var recordingShortcutAction: TockslipShortcutAction?
+    private var shortcutKeyMonitor: Any?
 
     private var folderController: VaultFolderController!
     private var snapshotStore: SnapshotRecoveryStore!
@@ -345,7 +355,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         item.label = "Toggle Sidebar"
         item.paletteLabel = "Toggle Sidebar"
-        item.toolTip = "Hide Sidebar (⌥⌘S)"
+        item.toolTip = "Hide Sidebar"
         item.isNavigational = true
         item.image = NSImage(
             systemSymbolName: "sidebar.left",
@@ -359,76 +369,108 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
 
     // MARK: - macOS Menu Bar + View Zoom + Snapshot Recovery + Offline Zero-PII `Help`
 
+    private func registerMenuItem(
+        for shortcutAction: TockslipShortcutAction,
+        title: String,
+        action: Selector?,
+        tag: Int = 0
+    ) -> NSMenuItem {
+        // Vanilla installation default: zero shortcut keys assigned (`keyEquivalent: ""`, `modifierMask: []`).
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.keyEquivalentModifierMask = []
+        item.tag = tag
+        menuItemsByAction[shortcutAction] = item
+        return item
+    }
+
+    private func applyShortcutBindingsToMenu() {
+        for (shortcutAction, item) in menuItemsByAction {
+            if let binding = shortcutStore.binding(for: shortcutAction) {
+                item.keyEquivalent = binding.keyEquivalent
+                item.keyEquivalentModifierMask = binding.modifierFlags
+            } else {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+            }
+        }
+        syncSidebarToggleUIState()
+        refreshShortcutKeysGuideIfOpen()
+    }
+
     private func buildMainMenu() {
+        menuItemsByAction.removeAll()
         let mainMenu = NSMenu()
 
         // App Menu (pinned leftmost by macOS as "Tockslip")
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Tockslip", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(registerMenuItem(
+            for: .aboutTockslip,
+            title: "About Tockslip",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:))
+        ))
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Tockslip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(registerMenuItem(
+            for: .quitTockslip,
+            title: "Quit Tockslip",
+            action: #selector(NSApplication.terminate(_:))
+        ))
         appMenuItem.submenu = appMenu
 
         // Edit & Search Menu
         let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(registerMenuItem(for: .undo, title: "Undo", action: Selector(("undo:"))))
+        editMenu.addItem(registerMenuItem(for: .redo, title: "Redo", action: Selector(("redo:"))))
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste Plain Text", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(registerMenuItem(for: .cut, title: "Cut", action: #selector(NSText.cut(_:))))
+        editMenu.addItem(registerMenuItem(for: .copy, title: "Copy", action: #selector(NSText.copy(_:))))
+        editMenu.addItem(registerMenuItem(for: .pastePlainText, title: "Paste Plain Text", action: #selector(NSText.paste(_:))))
+        editMenu.addItem(registerMenuItem(for: .selectAll, title: "Select All", action: #selector(NSText.selectAll(_:))))
         editMenu.addItem(.separator())
 
-        let inNoteFind = NSMenuItem(title: "Find in Current Slip…", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "f")
-        inNoteFind.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
-        editMenu.addItem(inNoteFind)
-
-        let masterSearch = NSMenuItem(title: "Master Boolean Search All Slips…", action: #selector(handleFocusMasterSearch(_:)), keyEquivalent: "F")
-        masterSearch.keyEquivalentModifierMask = [.command, .shift]
-        editMenu.addItem(masterSearch)
+        editMenu.addItem(registerMenuItem(
+            for: .findInCurrentSlip,
+            title: "Find in Current Slip…",
+            action: #selector(NSTextView.performFindPanelAction(_:)),
+            tag: Int(NSFindPanelAction.showFindPanel.rawValue)
+        ))
+        editMenu.addItem(registerMenuItem(
+            for: .masterBooleanSearchAllSlips,
+            title: "Master Boolean Search All Slips…",
+            action: #selector(handleFocusMasterSearch(_:))
+        ))
 
         // File Menu
         let fileMenu = NSMenu(title: "File")
-        fileMenu.addItem(withTitle: "New Unique Slip", action: #selector(handleNewSlipCommand(_:)), keyEquivalent: "n")
-        fileMenu.addItem(withTitle: "Select Notes Folder…", action: #selector(handleSelectFolderCommand(_:)), keyEquivalent: "o")
-        fileMenu.addItem(withTitle: "Rename Current Slip Slug…", action: #selector(handleManualRenameCommand(_:)), keyEquivalent: "r")
-
-        let snapshotsItem = NSMenuItem(
-            title: "Browse Local Recovery Snapshots…",
-            action: #selector(handleOpenSnapshotsBrowser(_:)),
-            keyEquivalent: "R"
-        )
-        snapshotsItem.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(snapshotsItem)
-
+        fileMenu.addItem(registerMenuItem(for: .newUniqueSlip, title: "New Unique Slip", action: #selector(handleNewSlipCommand(_:))))
+        fileMenu.addItem(registerMenuItem(for: .selectNotesFolder, title: "Select Notes Folder…", action: #selector(handleSelectFolderCommand(_:))))
+        fileMenu.addItem(registerMenuItem(for: .renameCurrentSlipSlug, title: "Rename Current Slip Slug…", action: #selector(handleManualRenameCommand(_:))))
+        fileMenu.addItem(registerMenuItem(for: .browseLocalRecoverySnapshots, title: "Browse Local Recovery Snapshots…", action: #selector(handleOpenSnapshotsBrowser(_:))))
         fileMenu.addItem(.separator())
-        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenu.addItem(registerMenuItem(for: .closeWindow, title: "Close Window", action: #selector(NSWindow.performClose(_:))))
         fileMenu.addItem(.separator())
-        let trashItem = NSMenuItem(
-            title: "Move Slip to Trash",
-            action: #selector(handleMoveToTrashCommand(_:)),
-            keyEquivalent: String(UnicodeScalar(NSBackspaceCharacter)!)
-        )
-        trashItem.keyEquivalentModifierMask = [.command]
-        fileMenu.addItem(trashItem)
+        fileMenu.addItem(registerMenuItem(for: .moveSlipToTrash, title: "Move Slip to Trash", action: #selector(handleMoveToTrashCommand(_:))))
 
-        // Help Menu (Static Zero-PII Typed Search Operator Catalog + Features & Usage Guide)
+        // Help Menu (Static Zero-PII Typed Search Operator Catalog + Features & Usage Guide + Alphabetical Shortcut Keys Guide)
         let helpMenu = NSMenu(title: "Help")
-        helpMenu.addItem(
-            withTitle: "Search Operators & Commands Reference",
-            action: #selector(handleOpenHelpReference(_:)),
-            keyEquivalent: "?"
-        )
+        helpMenu.addItem(registerMenuItem(
+            for: .searchOperatorsReference,
+            title: "Search Operators & Commands Reference",
+            action: #selector(handleOpenHelpReference(_:))
+        ))
         helpMenu.addItem(.separator())
-
-        helpMenu.addItem(
-            withTitle: "Features & Usage Guide",
-            action: #selector(handleOpenFeaturesGuide(_:)),
-            keyEquivalent: ""
-        )
+        helpMenu.addItem(registerMenuItem(
+            for: .featuresAndUsageGuide,
+            title: "Features & Usage Guide",
+            action: #selector(handleOpenFeaturesGuide(_:))
+        ))
+        helpMenu.addItem(.separator())
+        helpMenu.addItem(registerMenuItem(
+            for: .shortcutKeysGuide,
+            title: "Shortcut Keys",
+            action: #selector(handleOpenShortcutKeysGuide(_:))
+        ))
         helpMenu.addItem(.separator())
 
         let insertSubmenuItem = NSMenuItem(title: "Insert Search Operator", action: nil, keyEquivalent: "")
@@ -447,41 +489,35 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
 
         // Settings Menu (Top-level on same menu bar row as Help)
         let settingsMenu = NSMenu(title: "Settings")
-        let switchLightDarkItem = NSMenuItem(
+        let switchLightDarkItem = registerMenuItem(
+            for: .switchLightDarkModes,
             title: "Switch Light/Dark modes",
-            action: #selector(handleToggleDarkMode(_:)),
-            keyEquivalent: "d"
+            action: #selector(handleToggleDarkMode(_:))
         )
-        switchLightDarkItem.keyEquivalentModifierMask = [.command, .option]
         darkModeMenuItem = switchLightDarkItem
         settingsMenu.addItem(switchLightDarkItem)
+        settingsMenu.addItem(.separator())
+        settingsMenu.addItem(registerMenuItem(
+            for: .shortcutKeysSettings,
+            title: "Shortcut Keys…",
+            action: #selector(handleOpenShortcutKeysSettings(_:))
+        ))
 
         // View Menu (WCAG 2.2 AA SF Mono Font Zoom + Sidebar Toggle & Reset)
         let viewMenu = NSMenu(title: "View")
-        let toggleSidebarItem = NSMenuItem(
+        let toggleSidebarItem = registerMenuItem(
+            for: .toggleNotesSidebar,
             title: "Hide Notes Sidebar",
-            action: #selector(handleToggleSidebar(_:)),
-            keyEquivalent: "s"
+            action: #selector(handleToggleSidebar(_:))
         )
-        toggleSidebarItem.keyEquivalentModifierMask = [.command, .option]
         toggleSidebarMenuItem = toggleSidebarItem
         viewMenu.addItem(toggleSidebarItem)
 
-        let resetSidebarItem = NSMenuItem(
-            title: "Reset Sidebar Width",
-            action: #selector(handleResetSidebarWidth(_:)),
-            keyEquivalent: "0"
-        )
-        resetSidebarItem.keyEquivalentModifierMask = [.command, .option]
-        viewMenu.addItem(resetSidebarItem)
+        viewMenu.addItem(registerMenuItem(for: .resetSidebarWidth, title: "Reset Sidebar Width", action: #selector(handleResetSidebarWidth(_:))))
         viewMenu.addItem(.separator())
-
-        viewMenu.addItem(withTitle: "Zoom In Font", action: #selector(handleZoomInFont(_:)), keyEquivalent: "+")
-        let eqZoom = NSMenuItem(title: "Zoom In Font (Alternate)", action: #selector(handleZoomInFont(_:)), keyEquivalent: "=")
-        eqZoom.isAlternate = true
-        viewMenu.addItem(eqZoom)
-        viewMenu.addItem(withTitle: "Zoom Out Font", action: #selector(handleZoomOutFont(_:)), keyEquivalent: "-")
-        viewMenu.addItem(withTitle: "Actual Font Size", action: #selector(handleResetFontZoom(_:)), keyEquivalent: "0")
+        viewMenu.addItem(registerMenuItem(for: .zoomInFont, title: "Zoom In Font", action: #selector(handleZoomInFont(_:))))
+        viewMenu.addItem(registerMenuItem(for: .zoomOutFont, title: "Zoom Out Font", action: #selector(handleZoomOutFont(_:))))
+        viewMenu.addItem(registerMenuItem(for: .actualFontSize, title: "Actual Font Size", action: #selector(handleResetFontZoom(_:))))
 
         // Sort all top-level menus on the same row as Help alphabetically: Edit, File, Help, Settings, View
         let topLevelMenus = [editMenu, fileMenu, helpMenu, settingsMenu, viewMenu].sorted {
@@ -495,6 +531,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
 
         NSApp.mainMenu = mainMenu
         NSApp.helpMenu = helpMenu
+        applyShortcutBindingsToMenu()
     }
 
     // MARK: - Actions & Session Lifecycle
@@ -529,7 +566,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
     private func syncSidebarToggleUIState() {
         let collapsed = mainSplitView?.isLeadingCollapsed ?? false
         toggleSidebarMenuItem?.title = collapsed ? "Show Notes Sidebar" : "Hide Notes Sidebar"
-        toggleSidebarToolbarItem?.toolTip = collapsed ? "Show Sidebar (⌥⌘S)" : "Hide Sidebar (⌥⌘S)"
+        let baseTip = collapsed ? "Show Sidebar" : "Hide Sidebar"
+        if let shortcut = shortcutStore.binding(for: .toggleNotesSidebar)?.displayString {
+            toggleSidebarToolbarItem?.toolTip = "\(baseTip) (\(shortcut))"
+        } else {
+            toggleSidebarToolbarItem?.toolTip = baseTip
+        }
     }
 
     @objc private func handleResetSidebarWidth(_ sender: Any?) {
@@ -847,6 +889,246 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         helpWindow = win
     }
 
+    @objc private func handleOpenShortcutKeysGuide(_ sender: Any?) {
+        if let existing = shortcutKeysGuideWindow {
+            refreshShortcutKeysGuideIfOpen()
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let guideRect = NSRect(x: 0, y: 0, width: 760, height: 580)
+        let win = NSWindow(
+            contentRect: guideRect,
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        win.contentMinSize = NSSize(width: 520, height: 380)
+        win.backgroundColor = TockslipMonochromePalette.background
+        win.center()
+        win.title = "Tockslip — Shortcut Keys"
+
+        let scroll = NSScrollView(frame: guideRect)
+        scroll.autoresizingMask = [.width, .height]
+
+        let textView = InertPlainTextView()
+        textView.isEditable = false
+        textView.setAccessibilityLabel("Shortcut Keys Guide")
+        textView.string = shortcutStore.formattedShortcutKeysGuideText()
+        textView.applyTwoPrimitiveStyling()
+        textView.configureForScrollView(scroll)
+
+        win.contentView = scroll
+        win.makeKeyAndOrderFront(nil)
+        textView.scrollToBeginningOfDocument(nil)
+        shortcutKeysGuideWindow = win
+        shortcutKeysGuideTextView = textView
+    }
+
+    private func refreshShortcutKeysGuideIfOpen() {
+        guard let textView = shortcutKeysGuideTextView else { return }
+        textView.string = shortcutStore.formattedShortcutKeysGuideText()
+        textView.applyTwoPrimitiveStyling()
+    }
+
+    @objc private func handleOpenShortcutKeysSettings(_ sender: Any?) {
+        if let existing = shortcutSettingsWindow {
+            stopShortcutRecording()
+            shortcutSettingsTableView?.reloadData()
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let settingsRect = NSRect(x: 0, y: 0, width: 720, height: 560)
+        let win = NSWindow(
+            contentRect: settingsRect,
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.contentMinSize = NSSize(width: 560, height: 400)
+        win.backgroundColor = TockslipMonochromePalette.background
+        win.center()
+        win.title = "Tockslip — Shortcut Keys Settings"
+
+        let root = NSView(frame: settingsRect)
+        root.wantsLayer = true
+
+        let statusLabel = NSTextField(labelWithString: "Click Record on any function, then press a shortcut (e.g. ⌘N, ⌥⌘D). Press Esc to cancel. Vanilla default: no shortcuts assigned.")
+        statusLabel.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        statusLabel.textColor = TockslipMonochromePalette.foreground
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 2
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        shortcutSettingsStatusLabel = statusLabel
+
+        let table = NSTableView()
+        table.rowHeight = 32
+        table.style = .plain
+        table.backgroundColor = TockslipMonochromePalette.background
+        table.focusRingType = .none
+        table.allowsMultipleSelection = false
+        table.usesAlternatingRowBackgroundColors = false
+
+        let fnCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ShortcutFnCol"))
+        fnCol.title = "App Element / Function (A–Z)"
+        fnCol.width = 350
+        fnCol.minWidth = 220
+        fnCol.resizingMask = .autoresizingMask
+        table.addTableColumn(fnCol)
+
+        let keyCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ShortcutKeyCol"))
+        keyCol.title = "Shortcut"
+        keyCol.width = 130
+        keyCol.minWidth = 90
+        table.addTableColumn(keyCol)
+
+        let recCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ShortcutRecordCol"))
+        recCol.title = "Assign"
+        recCol.width = 96
+        recCol.minWidth = 84
+        table.addTableColumn(recCol)
+
+        let clearCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ShortcutClearCol"))
+        clearCol.title = "Clear"
+        clearCol.width = 80
+        clearCol.minWidth = 68
+        table.addTableColumn(clearCol)
+
+        table.dataSource = self
+        table.delegate = self
+        shortcutSettingsTableView = table
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = TockslipMonochromePalette.background
+        scroll.borderType = .lineBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let resetBtn = NSButton(title: "Reset All to Default (None)", target: self, action: #selector(handleResetAllShortcuts(_:)))
+        resetBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let doneBtn = NSButton(title: "Done", target: self, action: #selector(handleCloseShortcutSettings(_:)))
+        doneBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        root.addSubview(statusLabel)
+        root.addSubview(scroll)
+        root.addSubview(resetBtn)
+        root.addSubview(doneBtn)
+
+        NSLayoutConstraint.activate([
+            statusLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
+            statusLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            statusLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+
+            scroll.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 10),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            scroll.bottomAnchor.constraint(equalTo: resetBtn.topAnchor, constant: -12),
+
+            resetBtn.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            resetBtn.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+
+            doneBtn.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            doneBtn.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14)
+        ])
+
+        win.contentView = root
+        win.makeKeyAndOrderFront(nil)
+        shortcutSettingsWindow = win
+        table.reloadData()
+    }
+
+    @objc private func handleRecordShortcutRow(_ sender: NSButton) {
+        let actions = TockslipShortcutAction.allAlphabetical
+        guard actions.indices.contains(sender.tag) else { return }
+        let action = actions[sender.tag]
+        if recordingShortcutAction == action {
+            stopShortcutRecording()
+            return
+        }
+        startShortcutRecording(for: action)
+    }
+
+    @objc private func handleClearShortcutRow(_ sender: NSButton) {
+        let actions = TockslipShortcutAction.allAlphabetical
+        guard actions.indices.contains(sender.tag) else { return }
+        stopShortcutRecording()
+        let action = actions[sender.tag]
+        shortcutStore.setBinding(nil, for: action)
+        applyShortcutBindingsToMenu()
+        shortcutSettingsStatusLabel?.stringValue = "Cleared shortcut for \"\(action.displayName)\"."
+        shortcutSettingsTableView?.reloadData()
+    }
+
+    @objc private func handleResetAllShortcuts(_ sender: Any?) {
+        stopShortcutRecording()
+        shortcutStore.resetAllToDefault()
+        applyShortcutBindingsToMenu()
+        shortcutSettingsStatusLabel?.stringValue = "All shortcut keys reset to vanilla default (no shortcuts assigned)."
+        shortcutSettingsTableView?.reloadData()
+    }
+
+    @objc private func handleCloseShortcutSettings(_ sender: Any?) {
+        stopShortcutRecording()
+        shortcutSettingsWindow?.close()
+    }
+
+    private func startShortcutRecording(for action: TockslipShortcutAction) {
+        stopShortcutRecording()
+        recordingShortcutAction = action
+        shortcutSettingsStatusLabel?.stringValue = "Press your new shortcut for \"\(action.displayName)\" (include ⌘, ⌥, or ⌃, or F1–F12). Press Esc to cancel."
+        shortcutSettingsTableView?.reloadData()
+
+        shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let isEscape = event.keyCode == 53
+            let parsedBinding = ShortcutBinding.from(event: event)
+            let consumed: Bool = MainActor.assumeIsolated {
+                guard let self, let targetAction = self.recordingShortcutAction else { return false }
+                if isEscape { // Escape cancels recording
+                    self.stopShortcutRecording()
+                    self.shortcutSettingsStatusLabel?.stringValue = "Cancelled recording shortcut for \"\(targetAction.displayName)\"."
+                    return true
+                }
+                guard let binding = parsedBinding else {
+                    NSSound.beep()
+                    return true
+                }
+                let displaced = self.shortcutStore.setBinding(binding, for: targetAction)
+                self.stopShortcutRecording()
+                self.applyShortcutBindingsToMenu()
+                if let displaced {
+                    self.shortcutSettingsStatusLabel?.stringValue = "Assigned \(binding.displayString) to \"\(targetAction.displayName)\" (unassigned from \"\(displaced.displayName)\")."
+                } else {
+                    self.shortcutSettingsStatusLabel?.stringValue = "Assigned \(binding.displayString) to \"\(targetAction.displayName)\"."
+                }
+                self.shortcutSettingsTableView?.reloadData()
+                return true
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func stopShortcutRecording() {
+        if let monitor = shortcutKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            shortcutKeyMonitor = nil
+        }
+        if recordingShortcutAction != nil {
+            recordingShortcutAction = nil
+            shortcutSettingsTableView?.reloadData()
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let win = notification.object as? NSWindow, win === shortcutSettingsWindow {
+            stopShortcutRecording()
+        }
+    }
+
     @objc private func handleOpenFeaturesGuide(_ sender: Any?) {
         if let existing = featuresGuideWindow {
             existing.makeKeyAndOrderFront(nil)
@@ -1087,6 +1369,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
         if tableView === snapshotsTableView {
             return availableSnapshots.count
         }
+        if tableView === shortcutSettingsTableView {
+            return TockslipShortcutAction.allAlphabetical.count
+        }
         return visibleNotes.count
     }
 
@@ -1098,8 +1383,80 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
             let label = "\(snap.noteBucketName) — \(formatter.string(from: snap.capturedAt))"
             return makeMonospaceCell(in: tableView, id: "SnapCell", text: label)
         }
+        if tableView === shortcutSettingsTableView {
+            let actions = TockslipShortcutAction.allAlphabetical
+            guard actions.indices.contains(row) else { return nil }
+            let action = actions[row]
+            let colID = tableColumn?.identifier.rawValue ?? ""
+            switch colID {
+            case "ShortcutFnCol":
+                return makeMonospaceCell(in: tableView, id: "ShortcutFnCell", text: "\(action.displayName)  [\(action.menuSection)]")
+            case "ShortcutKeyCol":
+                let text: String
+                if recordingShortcutAction == action {
+                    text = "Press keys…"
+                } else {
+                    text = shortcutStore.binding(for: action)?.displayString ?? "None"
+                }
+                return makeMonospaceCell(in: tableView, id: "ShortcutKeyCell", text: text)
+            case "ShortcutRecordCol":
+                let title = (recordingShortcutAction == action) ? "Cancel" : "Record…"
+                return makeShortcutButtonCell(
+                    in: tableView,
+                    id: "ShortcutRecordBtnCell",
+                    title: title,
+                    tag: row,
+                    action: #selector(handleRecordShortcutRow(_:)),
+                    enabled: true
+                )
+            case "ShortcutClearCol":
+                return makeShortcutButtonCell(
+                    in: tableView,
+                    id: "ShortcutClearBtnCell",
+                    title: "Clear",
+                    tag: row,
+                    action: #selector(handleClearShortcutRow(_:)),
+                    enabled: shortcutStore.binding(for: action) != nil
+                )
+            default:
+                return nil
+            }
+        }
         guard visibleNotes.indices.contains(row) else { return nil }
         return makeMonospaceCell(in: tableView, id: "SlipCell", text: visibleNotes[row].relativePath)
+    }
+
+    private func makeShortcutButtonCell(
+        in tableView: NSTableView,
+        id: String,
+        title: String,
+        tag: Int,
+        action: Selector,
+        enabled: Bool
+    ) -> NSTableCellView {
+        let itemID = NSUserInterfaceItemIdentifier(id)
+        let cell: NSTableCellView
+        let button: NSButton
+        if let reused = tableView.makeView(withIdentifier: itemID, owner: self) as? NSTableCellView,
+           let existingBtn = reused.subviews.first as? NSButton {
+            cell = reused
+            button = existingBtn
+        } else {
+            cell = NSTableCellView()
+            cell.identifier = itemID
+            button = NSButton(title: title, target: self, action: action)
+            button.controlSize = .small
+            button.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+                button.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            ])
+        }
+        button.title = title
+        button.tag = tag
+        button.isEnabled = enabled
+        return cell
     }
 
     private func makeMonospaceCell(in tableView: NSTableView, id: String, text: String) -> NSTableCellView {
@@ -1131,6 +1488,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSTool
     func tableViewSelectionDidChange(_ notification: Notification) {
         if let table = notification.object as? NSTableView, table === snapshotsTableView {
             updateSnapshotPreview()
+            return
+        }
+        if let table = notification.object as? NSTableView, table === shortcutSettingsTableView {
             return
         }
         if isProgrammaticTableSelection {
