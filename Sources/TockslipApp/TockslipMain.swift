@@ -25,7 +25,7 @@ private final class SearchGenerationCounter: @unchecked Sendable {
 
 @main
 @MainActor
-final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
+final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSToolbarDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
     private static let bookmarkDefaultsKey = "TockslipSelectedFolderBookmarkV1"
     private static let darkModeDefaultsKey = "TockslipDarkModeOverrideV1"
     private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
@@ -49,11 +49,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var masterSearchField: NSSearchField!
     private var createNewNoteButton: TockslipMonochromeButton!
     private var foldersButton: TockslipMonochromeButton!
+    private var pinnedButton: TockslipMonochromeButton!
     private var notesTableView: NSTableView!
+    private var notesContextMenu: NSMenu!
     private var editorTextView: InertPlainTextView!
     private var conflictBannerLabel: NSTextField!
 
     private let shortcutStore = ShortcutKeyStore()
+    private let pinnedNotesStore = PinnedNotesStore()
+    private var showingPinnedOnly = false
     private var menuItemsByAction: [TockslipShortcutAction: NSMenuItem] = [:]
     private var recordingShortcutAction: TockslipShortcutAction?
     private var shortcutKeyMonitor: Any?
@@ -250,6 +254,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         )
         foldersButton.translatesAutoresizingMaskIntoConstraints = false
 
+        pinnedButton = TockslipMonochromeButton(
+            title: "Pinned",
+            target: self,
+            action: #selector(handleTogglePinnedView(_:))
+        )
+        pinnedButton.translatesAutoresizingMaskIntoConstraints = false
+
         notesTableView = NSTableView()
         notesTableView.headerView = nil
         notesTableView.rowHeight = 28
@@ -265,6 +276,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         notesTableView.addTableColumn(col)
         notesTableView.dataSource = self
         notesTableView.delegate = self
+        notesContextMenu = NSMenu(title: "Note Actions")
+        notesContextMenu.delegate = self
+        notesTableView.menu = notesContextMenu
         notesTableView.setAccessibilityLabel("Chronological Notes List")
 
         let tableScroll = NSScrollView()
@@ -277,6 +291,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         sidebarContainer.addSubview(createNewNoteButton)
         sidebarContainer.addSubview(masterSearchField)
         sidebarContainer.addSubview(foldersButton)
+        sidebarContainer.addSubview(pinnedButton)
         sidebarContainer.addSubview(tableScroll)
 
         // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
@@ -297,7 +312,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             foldersButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
             foldersButton.heightAnchor.constraint(equalToConstant: 32),
 
-            tableScroll.topAnchor.constraint(equalTo: foldersButton.bottomAnchor, constant: 10),
+            pinnedButton.topAnchor.constraint(equalTo: foldersButton.bottomAnchor, constant: 8),
+            pinnedButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
+            pinnedButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
+            pinnedButton.heightAnchor.constraint(equalToConstant: 32),
+
+            tableScroll.topAnchor.constraint(equalTo: pinnedButton.bottomAnchor, constant: 10),
             tableScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             tableScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -6),
             tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
@@ -594,6 +614,43 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         }
     }
 
+    @objc private func handleTogglePinnedView(_ sender: Any?) {
+        showingPinnedOnly.toggle()
+        pinnedButton?.setTickActive(showingPinnedOnly)
+        refreshNotesList(synchronous: true)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === notesContextMenu else { return }
+        menu.removeAllItems()
+        let clickedRow = notesTableView.clickedRow
+        guard visibleNotes.indices.contains(clickedRow) else { return }
+        let entry = visibleNotes[clickedRow]
+        let isPinned = pinnedNotesStore.isPinned(relativePath: entry.relativePath, inVaultRoot: folderController.rootFolderURL)
+        let pinItem = NSMenuItem(
+            title: isPinned ? "Unpin Note" : "Pin Note",
+            action: isPinned ? #selector(handleContextUnpinNote(_:)) : #selector(handleContextPinNote(_:)),
+            keyEquivalent: ""
+        )
+        pinItem.target = self
+        pinItem.tag = clickedRow
+        menu.addItem(pinItem)
+    }
+
+    @objc private func handleContextPinNote(_ sender: NSMenuItem) {
+        guard visibleNotes.indices.contains(sender.tag) else { return }
+        let entry = visibleNotes[sender.tag]
+        pinnedNotesStore.pin(relativePath: entry.relativePath, inVaultRoot: folderController.rootFolderURL)
+        refreshNotesList(synchronous: true, preserveEditorCaret: true)
+    }
+
+    @objc private func handleContextUnpinNote(_ sender: NSMenuItem) {
+        guard visibleNotes.indices.contains(sender.tag) else { return }
+        let entry = visibleNotes[sender.tag]
+        pinnedNotesStore.unpin(relativePath: entry.relativePath, inVaultRoot: folderController.rootFolderURL)
+        refreshNotesList(synchronous: true, preserveEditorCaret: true)
+    }
+
     @objc private func handleNewSlipCommand(_ sender: Any?) {
         if !mainWindow.isVisible {
             mainWindow.makeKeyAndOrderFront(nil)
@@ -681,6 +738,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         masterSearchField?.layer?.borderWidth = 1
         createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
         foldersButton?.applyMonochromeStyle(isDark: isDark)
+        pinnedButton?.applyMonochromeStyle(isDark: isDark)
         mainSplitView?.needsDisplay = true
         notesTableView?.needsDisplay = true
     }
@@ -1371,6 +1429,11 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         }
     }
 
+    private func applySidebarFilter(_ entries: [VaultNoteEntry]) -> [VaultNoteEntry] {
+        guard showingPinnedOnly else { return entries }
+        return pinnedNotesStore.filterPinned(entries, inVaultRoot: folderController.rootFolderURL)
+    }
+
     private func refreshNotesList(synchronous: Bool = false, preserveEditorCaret: Bool = false) {
         let q = masterSearchField?.stringValue ?? ""
         let counter = searchCounter
@@ -1379,7 +1442,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         if synchronous {
             let wasEditorFocused = preserveEditorCaret && (mainWindow?.firstResponder === editorTextView)
             let savedSelection = editorTextView?.selectedRange() ?? NSRange(location: 0, length: 0)
-            visibleNotes = folderController.listNotes(matchingQuery: q)
+            visibleNotes = applySidebarFilter(folderController.listNotes(matchingQuery: q))
             notesTableView?.reloadData()
             syncSidebarSelectionToCurrentSession()
             if wasEditorFocused {
@@ -1399,7 +1462,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
                 guard let self, counter.isCurrent(generation) else { return }
                 let wasEditorFocused = preserveEditorCaret && (self.mainWindow?.firstResponder === self.editorTextView)
                 let savedSelection = self.editorTextView?.selectedRange() ?? NSRange(location: 0, length: 0)
-                self.visibleNotes = results
+                self.visibleNotes = self.applySidebarFilter(results)
                 self.notesTableView?.reloadData()
                 self.syncSidebarSelectionToCurrentSession()
                 if wasEditorFocused {
