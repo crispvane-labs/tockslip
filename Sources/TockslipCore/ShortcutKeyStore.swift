@@ -278,3 +278,25 @@ public final class ShortcutKeyStore: @unchecked Sendable {
         return loaded
     }
 }
+
+/// Deterministic alphabetical sorter for macOS `NSMenu` dropdowns and nested submenus.
+@MainActor
+public enum TockslipMenuSorter {
+    /// Sorts all non-separator items inside `menu` strictly alphabetically (A–Z)
+    /// and recursively sorts any nested submenus.
+    public static func sortRecursively(_ menu: NSMenu) {
+        let nonSeparators = menu.items.filter { !$0.isSeparatorItem }
+        for item in nonSeparators {
+            if let submenu = item.submenu {
+                sortRecursively(submenu)
+            }
+        }
+        let sorted = nonSeparators.sorted {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+        menu.removeAllItems()
+        for item in sorted {
+            menu.addItem(item)
+        }
+    }
+}

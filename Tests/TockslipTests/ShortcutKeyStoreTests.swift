@@ -96,4 +96,31 @@ final class ShortcutKeyStoreTests: XCTestCase {
         let updatedGuide = store.formattedShortcutKeysGuideText()
         XCTAssertTrue(updatedGuide.contains("⌥⌘D"))
     }
+
+    @MainActor
+    func testMenuSorterSortsDropdownAndNestedSubmenusAlphabetically() {
+        let menu = NSMenu(title: "Help")
+        menu.addItem(withTitle: "Shortcut Keys", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Features & Usage Guide", action: nil, keyEquivalent: "")
+
+        let subItem = NSMenuItem(title: "Insert Search Operator", action: nil, keyEquivalent: "")
+        let subMenu = NSMenu(title: "Insert Search Operator")
+        subMenu.addItem(withTitle: "tag: — Filter by tag", action: nil, keyEquivalent: "")
+        subMenu.addItem(withTitle: "after: — Date lower bound", action: nil, keyEquivalent: "")
+        subMenu.addItem(withTitle: "has:tag — Tagged notes", action: nil, keyEquivalent: "")
+        subItem.submenu = subMenu
+        menu.addItem(subItem)
+
+        TockslipMenuSorter.sortRecursively(menu)
+
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            ["Features & Usage Guide", "Insert Search Operator", "Shortcut Keys"]
+        )
+        XCTAssertEqual(
+            subMenu.items.map(\.title),
+            ["after: — Date lower bound", "has:tag — Tagged notes", "tag: — Filter by tag"]
+        )
+    }
 }

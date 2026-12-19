@@ -592,11 +592,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             action: #selector(handleOpenActiveNoteInNewWindow(_:))
         ))
 
-        // Sort all top-level menus on the same row as Help alphabetically: Edit, File, Help, Settings, View, Window
+        // Sort all nested items alphabetically inside every dropdown menu and submenu
+        TockslipMenuSorter.sortRecursively(appMenu)
         let topLevelMenus = [editMenu, fileMenu, helpMenu, settingsMenu, viewMenu, windowMenu].sorted {
             $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
         }
         for menu in topLevelMenus {
+            TockslipMenuSorter.sortRecursively(menu)
             let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
             item.submenu = menu
             mainMenu.addItem(item)
@@ -812,6 +814,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private func syncSidebarToggleUIState() {
         let collapsed = mainSplitView?.isLeadingCollapsed ?? false
         toggleSidebarMenuItem?.title = collapsed ? "Show Notes Sidebar" : "Hide Notes Sidebar"
+        if let parentMenu = toggleSidebarMenuItem?.menu {
+            TockslipMenuSorter.sortRecursively(parentMenu)
+        }
         let baseTip = collapsed ? "Show Sidebar" : "Hide Sidebar"
         if let shortcut = shortcutStore.binding(for: .toggleNotesSidebar)?.displayString {
             toggleSidebarToolbarItem?.toolTip = "\(baseTip) (\(shortcut))"
