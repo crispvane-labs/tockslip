@@ -4,6 +4,27 @@
 import AppKit
 import Foundation
 
+/// Persists the macOS notes sidebar collapsed/open state in `UserDefaults` so it survives
+/// app quits, macOS restarts, and system shutdowns.
+public final class SidebarStateStore {
+    public static let collapsedDefaultsKey = "TockslipSidebarCollapsedV1"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var isSidebarCollapsed: Bool {
+        get {
+            defaults.bool(forKey: Self.collapsedDefaultsKey)
+        }
+        set {
+            defaults.set(newValue, forKey: Self.collapsedDefaultsKey)
+            _ = defaults.synchronize()
+        }
+    }
+}
+
 /// Deterministic, human-resizable 2-pane horizontal split view (`Sidebar | Editor`)
 /// engineered to prevent AppKit Auto Layout compression-resistance locks (`750 > 490`),
 /// preserve a minimum editor reading canvas, and expose a generous `12 pt` drag handle.
@@ -48,7 +69,8 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
     public func configurePanes(
         leading: NSView,
         trailing: NSView,
-        initialLeadingWidth: CGFloat? = nil
+        initialLeadingWidth: CGFloat? = nil,
+        initialCollapsed: Bool = false
     ) {
         subviews.forEach { $0.removeFromSuperview() }
 
@@ -67,7 +89,11 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         setHoldingPriority(NSLayoutConstraint.Priority(260), forSubviewAt: 0)
         setHoldingPriority(NSLayoutConstraint.Priority(240), forSubviewAt: 1)
 
-        setSidebarWidth(desired)
+        if initialCollapsed {
+            setLeadingCollapsed(true)
+        } else {
+            setSidebarWidth(desired)
+        }
     }
 
     public func clampedLeadingWidth(for proposed: CGFloat, totalWidth: CGFloat) -> CGFloat {
@@ -110,9 +136,9 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         super.drawDivider(in: rect)
     }
 
-    public func toggleLeadingSidebar() {
+    public func setLeadingCollapsed(_ collapsed: Bool) {
         guard subviews.count == 2 else { return }
-        isLeadingCollapsed.toggle()
+        isLeadingCollapsed = collapsed
         subviews[0].isHidden = isLeadingCollapsed
         applyLayoutForCurrentBounds(preferredLeadingWidth: lastExpandedLeadingWidth)
         if !isLeadingCollapsed {
@@ -120,6 +146,10 @@ public final class TockslipResizableSplitView: NSSplitView, NSSplitViewDelegate 
         }
         layoutSubtreeIfNeeded()
         needsDisplay = true
+    }
+
+    public func toggleLeadingSidebar() {
+        setLeadingCollapsed(!isLeadingCollapsed)
     }
 
     private func applyLayoutForCurrentBounds(preferredLeadingWidth: CGFloat) {

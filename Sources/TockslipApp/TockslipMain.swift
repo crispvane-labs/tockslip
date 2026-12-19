@@ -33,6 +33,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var darkModeMenuItem: NSMenuItem?
     private var toggleSidebarMenuItem: NSMenuItem?
     private var toggleSidebarToolbarItem: NSToolbarItem?
+    private let sidebarStateStore = SidebarStateStore()
 
     private var mainWindow: NSWindow!
     private var mainSplitView: TockslipResizableSplitView!
@@ -112,6 +113,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let split = mainSplitView {
+            sidebarStateStore.isSidebarCollapsed = split.isLeadingCollapsed
+        }
         directoryWatcher?.stop()
         flushCurrentSession(freezeFilename: true)
         snapshotStore?.pruneSnapshots(maxPerNoteBucket: 50)
@@ -395,7 +399,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         mainSplitView.configurePanes(
             leading: sidebarContainer,
             trailing: editorContainer,
-            initialLeadingWidth: 300
+            initialLeadingWidth: 300,
+            initialCollapsed: sidebarStateStore.isSidebarCollapsed
         )
         syncSidebarToggleUIState()
         refreshMonochromeChrome(isDark: isEffectiveDarkAppearance())
@@ -918,6 +923,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
 
     private func syncSidebarToggleUIState() {
         let collapsed = mainSplitView?.isLeadingCollapsed ?? false
+        sidebarStateStore.isSidebarCollapsed = collapsed
         toggleSidebarMenuItem?.title = collapsed ? "Show Notes Sidebar" : "Hide Notes Sidebar"
         if let parentMenu = toggleSidebarMenuItem?.menu {
             TockslipMenuSorter.sortRecursively(parentMenu)

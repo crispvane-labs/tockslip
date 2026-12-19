@@ -154,4 +154,64 @@ final class SidebarSplitViewResizeTests: XCTestCase {
         XCTAssertFalse(splitView.isLeadingCollapsed)
         XCTAssertEqual(sidebarContainer.frame.width, 300, accuracy: 2.0)
     }
+
+    @MainActor
+    func testSidebarCollapsedStatePersistsAcrossColdRestartsAndRestoresCleanly() {
+        let suiteName = "com.tockslip.test.sidebar-state.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SidebarStateStore(defaults: defaults)
+        // Clean first launch defaults to open (not collapsed).
+        XCTAssertFalse(store.isSidebarCollapsed)
+
+        // Collapse sidebar and persist state.
+        store.isSidebarCollapsed = true
+
+        // Simulate a cold app restart / macOS reboot reading from the same UserDefaults domain.
+        let reloadedStore = SidebarStateStore(defaults: defaults)
+        XCTAssertTrue(reloadedStore.isSidebarCollapsed)
+
+        let rect = NSRect(x: 0, y: 0, width: 1040, height: 680)
+        let splitView = TockslipResizableSplitView(frame: rect, defaultLeadingWidth: 300)
+        let leading = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 680))
+        let trailing = NSView(frame: NSRect(x: 0, y: 0, width: 739, height: 680))
+        splitView.configurePanes(
+            leading: leading,
+            trailing: trailing,
+            initialLeadingWidth: 300,
+            initialCollapsed: reloadedStore.isSidebarCollapsed
+        )
+
+        XCTAssertTrue(splitView.isLeadingCollapsed)
+        XCTAssertTrue(leading.isHidden)
+        XCTAssertEqual(splitView.dividerThickness, 0, accuracy: 0.01)
+        XCTAssertTrue(splitView.splitView(splitView, shouldHideDividerAt: 0))
+        XCTAssertEqual(trailing.frame.width, 1040, accuracy: 2.0)
+
+        // Toggle open and persist; next cold restart launches open at 300 pt.
+        splitView.toggleLeadingSidebar()
+        reloadedStore.isSidebarCollapsed = splitView.isLeadingCollapsed
+        XCTAssertFalse(splitView.isLeadingCollapsed)
+        XCTAssertFalse(leading.isHidden)
+        XCTAssertEqual(leading.frame.width, 300, accuracy: 2.0)
+
+        let thirdLaunchStore = SidebarStateStore(defaults: defaults)
+        XCTAssertFalse(thirdLaunchStore.isSidebarCollapsed)
+        let splitView2 = TockslipResizableSplitView(frame: rect, defaultLeadingWidth: 300)
+        let leading2 = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 680))
+        let trailing2 = NSView(frame: NSRect(x: 0, y: 0, width: 739, height: 680))
+        splitView2.configurePanes(
+            leading: leading2,
+            trailing: trailing2,
+            initialLeadingWidth: 300,
+            initialCollapsed: thirdLaunchStore.isSidebarCollapsed
+        )
+        XCTAssertFalse(splitView2.isLeadingCollapsed)
+        XCTAssertFalse(leading2.isHidden)
+        XCTAssertEqual(leading2.frame.width, 300, accuracy: 2.0)
+    }
 }
