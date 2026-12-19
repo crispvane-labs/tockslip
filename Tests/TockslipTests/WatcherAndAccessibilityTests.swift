@@ -103,4 +103,28 @@ final class WatcherAndAccessibilityTests: XCTestCase {
         tv.cancelOperation(nil)
         XCTAssertTrue(didExitFocus)
     }
+
+    @MainActor
+    func testClickingEndOfMultiLineNoteResolvesToExactEndOfText() throws {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 700, height: 500))
+        let tv = InertPlainTextView()
+        tv.configureForScrollView(scroll)
+
+        let sample = "If I connect the hotspot device by USB C cable to my laptop, will the internet be connected? Will it be more secure to disable wireless broadcasting via hotspot and connect via cable? How?"
+        tv.string = sample
+        tv.applyTwoPrimitiveStyling()
+
+        let container = try XCTUnwrap(tv.textContainer)
+        let layoutManager = try XCTUnwrap(tv.layoutManager)
+        layoutManager.ensureLayout(for: container)
+
+        // Click well past the end of the last line -> must resolve to exact end of text, never mid-note
+        let usedRect = layoutManager.usedRect(for: container)
+        let endPoint = NSPoint(
+            x: tv.textContainerOrigin.x + usedRect.maxX + 80,
+            y: tv.textContainerOrigin.y + usedRect.maxY - 4
+        )
+        let idx = tv.characterIndexForInsertion(at: endPoint)
+        XCTAssertEqual(idx, (sample as NSString).length)
+    }
 }

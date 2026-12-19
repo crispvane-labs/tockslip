@@ -136,6 +136,25 @@ public final class InertPlainTextView: NSTextView {
         }
     }
 
+    public override func setFrameSize(_ newSize: NSSize) {
+        var adjusted = newSize
+        if let scrollHeight = enclosingScrollView?.contentSize.height, scrollHeight > 0, adjusted.height < scrollHeight {
+            adjusted.height = scrollHeight
+        }
+        super.setFrameSize(adjusted)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        if let container = textContainer {
+            let targetWidth = max(bounds.width - textContainerInset.width * 2, 100)
+            if container.widthTracksTextView && abs(container.containerSize.width - targetWidth) > 1.0 {
+                container.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
+            layoutManager?.ensureLayout(for: container)
+        }
+        super.mouseDown(with: event)
+    }
+
     public static func bodyMonospaceFont(size: CGFloat = 15) -> NSFont {
         NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }

@@ -369,12 +369,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             self.mainWindow.makeFirstResponder(self.masterSearchField)
         }
 
-        let editorScroll = NSScrollView()
-        editorScroll.documentView = editorTextView
+        let editorScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 739, height: 650))
         editorScroll.hasVerticalScroller = true
         editorScroll.drawsBackground = true
         editorScroll.backgroundColor = TockslipMonochromePalette.background
         editorScroll.translatesAutoresizingMaskIntoConstraints = false
+        editorTextView.configureForScrollView(editorScroll)
 
         editorContainer.addSubview(conflictBannerLabel)
         editorContainer.addSubview(editorScroll)
@@ -1598,7 +1598,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             visibleNotes = applySidebarFilter(folderController.listNotes(matchingQuery: q))
             notesTableView?.reloadData()
             syncSidebarSelectionToCurrentSession()
-            if wasEditorFocused {
+            if wasEditorFocused && mainWindow?.firstResponder !== editorTextView {
                 mainWindow.makeFirstResponder(editorTextView)
                 editorTextView.setSelectedRange(savedSelection)
             }
@@ -1618,7 +1618,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
                 self.visibleNotes = self.applySidebarFilter(results)
                 self.notesTableView?.reloadData()
                 self.syncSidebarSelectionToCurrentSession()
-                if wasEditorFocused {
+                if wasEditorFocused && self.mainWindow?.firstResponder !== self.editorTextView {
                     self.mainWindow.makeFirstResponder(self.editorTextView)
                     self.editorTextView.setSelectedRange(savedSelection)
                 }
