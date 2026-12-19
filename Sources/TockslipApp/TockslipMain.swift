@@ -43,6 +43,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var shortcutSettingsWindow: NSWindow?
     private var shortcutSettingsTableView: NSTableView?
     private var shortcutSettingsStatusLabel: NSTextField?
+    private var tagsWindow: NSWindow?
+    private var tagsTextView: InertPlainTextView?
     private var snapshotsWindow: NSWindow?
     private var snapshotsTableView: NSTableView?
     private var snapshotPreviewView: InertPlainTextView?
@@ -50,6 +52,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var createNewNoteButton: TockslipMonochromeButton!
     private var foldersButton: TockslipMonochromeButton!
     private var pinnedButton: TockslipMonochromeButton!
+    private var tagsButton: TockslipMonochromeButton!
     private var notesTableView: NSTableView!
     private var notesContextMenu: NSMenu!
     private var editorTextView: InertPlainTextView!
@@ -261,6 +264,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         )
         pinnedButton.translatesAutoresizingMaskIntoConstraints = false
 
+        tagsButton = TockslipMonochromeButton(
+            title: "Tags",
+            target: self,
+            action: #selector(handleOpenTagsWindow(_:))
+        )
+        tagsButton.translatesAutoresizingMaskIntoConstraints = false
+
         notesTableView = NSTableView()
         notesTableView.headerView = nil
         notesTableView.rowHeight = 28
@@ -292,6 +302,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         sidebarContainer.addSubview(masterSearchField)
         sidebarContainer.addSubview(foldersButton)
         sidebarContainer.addSubview(pinnedButton)
+        sidebarContainer.addSubview(tagsButton)
         sidebarContainer.addSubview(tableScroll)
 
         // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
@@ -317,7 +328,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             pinnedButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
             pinnedButton.heightAnchor.constraint(equalToConstant: 32),
 
-            tableScroll.topAnchor.constraint(equalTo: pinnedButton.bottomAnchor, constant: 10),
+            tagsButton.topAnchor.constraint(equalTo: pinnedButton.bottomAnchor, constant: 8),
+            tagsButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
+            tagsButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
+            tagsButton.heightAnchor.constraint(equalToConstant: 32),
+
+            tableScroll.topAnchor.constraint(equalTo: tagsButton.bottomAnchor, constant: 10),
             tableScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             tableScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -6),
             tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
@@ -620,6 +636,50 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         refreshNotesList(synchronous: true)
     }
 
+    @objc private func handleOpenTagsWindow(_ sender: Any?) {
+        tagsButton?.flashClickedTick()
+        let hashtags = VaultTagsIndex.collectAlphabeticalHashtags(in: folderController)
+        let content = VaultTagsIndex.formattedReadOnlyTagsText(hashtags: hashtags)
+
+        if let existing = tagsWindow, let textView = tagsTextView {
+            textView.string = content
+            textView.applyTwoPrimitiveStyling()
+            existing.backgroundColor = TockslipMonochromePalette.background
+            existing.makeKeyAndOrderFront(nil)
+            textView.scrollToBeginningOfDocument(nil)
+            return
+        }
+
+        let tagsRect = NSRect(x: 0, y: 0, width: 460, height: 560)
+        let win = NSWindow(
+            contentRect: tagsRect,
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        win.contentMinSize = NSSize(width: 340, height: 300)
+        win.backgroundColor = TockslipMonochromePalette.background
+        win.center()
+        win.title = "Tockslip — Tags"
+
+        let scroll = NSScrollView(frame: tagsRect)
+        scroll.autoresizingMask = [.width, .height]
+
+        let textView = InertPlainTextView()
+        textView.isEditable = false
+        textView.setAccessibilityLabel("Alphabetical Hashtags Index")
+        textView.string = content
+        textView.applyTwoPrimitiveStyling()
+        textView.configureForScrollView(scroll)
+
+        win.contentView = scroll
+        win.makeKeyAndOrderFront(nil)
+        textView.scrollToBeginningOfDocument(nil)
+        tagsWindow = win
+        tagsTextView = textView
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === notesContextMenu else { return }
         menu.removeAllItems()
@@ -739,6 +799,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
         foldersButton?.applyMonochromeStyle(isDark: isDark)
         pinnedButton?.applyMonochromeStyle(isDark: isDark)
+        tagsButton?.applyMonochromeStyle(isDark: isDark)
+        tagsWindow?.backgroundColor = isDark ? .black : .white
+        tagsTextView?.applyTwoPrimitiveStyling()
         mainSplitView?.needsDisplay = true
         notesTableView?.needsDisplay = true
     }
