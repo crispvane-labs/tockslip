@@ -47,6 +47,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var snapshotsTableView: NSTableView?
     private var snapshotPreviewView: InertPlainTextView?
     private var masterSearchField: NSSearchField!
+    private var createNewNoteButton: TockslipMonochromeButton!
     private var notesTableView: NSTableView!
     private var editorTextView: InertPlainTextView!
     private var conflictBannerLabel: NSTextField!
@@ -219,6 +220,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 680))
         sidebarContainer.wantsLayer = true
 
+        createNewNoteButton = TockslipMonochromeButton(
+            title: "Create New Note",
+            target: self,
+            action: #selector(handleCreateNewNoteButtonClick(_:))
+        )
+        createNewNoteButton.translatesAutoresizingMaskIntoConstraints = false
+
         masterSearchField = NSSearchField()
         masterSearchField.placeholderString = ""
         masterSearchField.delegate = self
@@ -258,13 +266,19 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         tableScroll.backgroundColor = TockslipMonochromePalette.background
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
 
+        sidebarContainer.addSubview(createNewNoteButton)
         sidebarContainer.addSubview(masterSearchField)
         sidebarContainer.addSubview(tableScroll)
 
         // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
         // never intercepts hover or click-drag events on the 12 pt split-view divider handle.
         NSLayoutConstraint.activate([
-            masterSearchField.topAnchor.constraint(equalTo: sidebarContainer.topAnchor, constant: 12),
+            createNewNoteButton.topAnchor.constraint(equalTo: sidebarContainer.topAnchor, constant: 12),
+            createNewNoteButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
+            createNewNoteButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
+            createNewNoteButton.heightAnchor.constraint(equalToConstant: 32),
+
+            masterSearchField.topAnchor.constraint(equalTo: createNewNoteButton.bottomAnchor, constant: 8),
             masterSearchField.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
             masterSearchField.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
             masterSearchField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
@@ -547,6 +561,11 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         conflictBannerLabel.isHidden = true
     }
 
+    @objc private func handleCreateNewNoteButtonClick(_ sender: Any?) {
+        createNewNoteButton?.flashClickedTick()
+        handleNewSlipCommand(sender)
+    }
+
     @objc private func handleNewSlipCommand(_ sender: Any?) {
         if !mainWindow.isVisible {
             mainWindow.makeKeyAndOrderFront(nil)
@@ -632,6 +651,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         masterSearchField?.layer?.backgroundColor = bgCG
         masterSearchField?.layer?.borderColor = outlineCG
         masterSearchField?.layer?.borderWidth = 1
+        createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
         mainSplitView?.needsDisplay = true
         notesTableView?.needsDisplay = true
     }

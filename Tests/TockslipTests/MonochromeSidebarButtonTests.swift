@@ -1,0 +1,52 @@
+// Copyright 2026 Tockslip Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import AppKit
+import XCTest
+@testable import TockslipCore
+
+final class MonochromeSidebarButtonTests: XCTestCase {
+
+    @MainActor
+    func testMonochromeButtonUsesFourRoundedCornersAndHighContrastLightDarkColors() throws {
+        let button = TockslipMonochromeButton(title: "Create New Note", target: nil, action: nil)
+        XCTAssertEqual(button.layer?.cornerRadius, 8.0)
+
+        // Light Mode: pure black background, pure white foreground text
+        button.applyMonochromeStyle(isDark: false)
+        XCTAssertEqual(button.layer?.backgroundColor, NSColor.black.cgColor)
+        let lightFg = button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(lightFg, NSColor.white)
+        XCTAssertEqual(button.attributedTitle.string, "Create New Note")
+
+        // Dark Mode: pure white background, pure black foreground text
+        button.applyMonochromeStyle(isDark: true)
+        XCTAssertEqual(button.layer?.backgroundColor, NSColor.white.cgColor)
+        let darkFg = button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(darkFg, NSColor.black)
+        XCTAssertEqual(button.attributedTitle.string, "Create New Note")
+    }
+
+    @MainActor
+    func testActiveAndClickedTickPrefixNeverDuplicates() {
+        let button = TockslipMonochromeButton(title: "Create New Note", target: nil, action: nil)
+        XCTAssertEqual(button.displayedTitle, "Create New Note")
+
+        button.setTickActive(true)
+        XCTAssertEqual(button.displayedTitle, "✓ Create New Note")
+        XCTAssertEqual(button.attributedTitle.string, "✓ Create New Note")
+
+        // Calling again never duplicates the tick symbol
+        button.setTickActive(true)
+        XCTAssertEqual(button.displayedTitle, "✓ Create New Note")
+
+        // Static formatter guards pre-ticked titles as well
+        XCTAssertEqual(
+            TockslipMonochromeButton.formattedTitle(baseTitle: "✓ Create New Note", isActive: true),
+            "✓ Create New Note"
+        )
+
+        button.setTickActive(false)
+        XCTAssertEqual(button.displayedTitle, "Create New Note")
+    }
+}
