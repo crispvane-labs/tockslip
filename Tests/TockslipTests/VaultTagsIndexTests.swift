@@ -33,11 +33,13 @@ final class VaultTagsIndexTests: XCTestCase {
 
         let rendered = VaultTagsIndex.formattedReadOnlyTagsText(hashtags: hashtags)
         XCTAssertTrue(rendered.contains("# Tags (A–Z)"))
+        XCTAssertFalse(rendered.contains("Type any #hashtag below in plain text into the Search box in Tockslip to locate matching notes."))
         XCTAssertTrue(rendered.contains("#alpha\n#beta/sub\n#koha\n#marc21\n#zebra"))
     }
 
     func testFormattedReadOnlyTagsTextHandlesEmptyVaultCleanly() {
         let rendered = VaultTagsIndex.formattedReadOnlyTagsText(hashtags: [])
+        XCTAssertFalse(rendered.contains("Type any #hashtag below in plain text into the Search box in Tockslip to locate matching notes."))
         XCTAssertTrue(rendered.contains("No #hashtags found"))
     }
 }

@@ -27,8 +27,6 @@ public enum VaultTagsIndex {
     public static func formattedReadOnlyTagsText(hashtags: [String]) -> String {
         var lines: [String] = [
             "# Tags (A–Z)",
-            "",
-            "Type any #hashtag below in plain text into the Search box in Tockslip to locate matching notes.",
             ""
         ]
         if hashtags.isEmpty {
