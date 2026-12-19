@@ -49,4 +49,21 @@ final class MonochromeSidebarButtonTests: XCTestCase {
         button.setTickActive(false)
         XCTAssertEqual(button.displayedTitle, "Create New Note")
     }
+
+    @MainActor
+    func testFoldersButtonMatchesMonochromeRoundedAndTickContract() {
+        let foldersButton = TockslipMonochromeButton(title: "Folders", target: nil, action: nil)
+        XCTAssertEqual(foldersButton.layer?.cornerRadius, 8.0)
+        XCTAssertEqual(foldersButton.displayedTitle, "Folders")
+
+        foldersButton.applyMonochromeStyle(isDark: false)
+        XCTAssertEqual(foldersButton.layer?.backgroundColor, NSColor.black.cgColor)
+        foldersButton.setTickActive(true)
+        XCTAssertEqual(foldersButton.displayedTitle, "✓ Folders")
+
+        foldersButton.applyMonochromeStyle(isDark: true)
+        XCTAssertEqual(foldersButton.layer?.backgroundColor, NSColor.white.cgColor)
+        foldersButton.setTickActive(false)
+        XCTAssertEqual(foldersButton.displayedTitle, "Folders")
+    }
 }

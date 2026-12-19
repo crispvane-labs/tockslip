@@ -48,6 +48,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var snapshotPreviewView: InertPlainTextView?
     private var masterSearchField: NSSearchField!
     private var createNewNoteButton: TockslipMonochromeButton!
+    private var foldersButton: TockslipMonochromeButton!
     private var notesTableView: NSTableView!
     private var editorTextView: InertPlainTextView!
     private var conflictBannerLabel: NSTextField!
@@ -242,6 +243,13 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         masterSearchField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         masterSearchField.setAccessibilityLabel("Master Boolean Search Box")
 
+        foldersButton = TockslipMonochromeButton(
+            title: "Folders",
+            target: self,
+            action: #selector(handleOpenNotesFolderInFinder(_:))
+        )
+        foldersButton.translatesAutoresizingMaskIntoConstraints = false
+
         notesTableView = NSTableView()
         notesTableView.headerView = nil
         notesTableView.rowHeight = 28
@@ -268,6 +276,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
 
         sidebarContainer.addSubview(createNewNoteButton)
         sidebarContainer.addSubview(masterSearchField)
+        sidebarContainer.addSubview(foldersButton)
         sidebarContainer.addSubview(tableScroll)
 
         // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
@@ -283,7 +292,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             masterSearchField.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
             masterSearchField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
 
-            tableScroll.topAnchor.constraint(equalTo: masterSearchField.bottomAnchor, constant: 10),
+            foldersButton.topAnchor.constraint(equalTo: masterSearchField.bottomAnchor, constant: 8),
+            foldersButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
+            foldersButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
+            foldersButton.heightAnchor.constraint(equalToConstant: 32),
+
+            tableScroll.topAnchor.constraint(equalTo: foldersButton.bottomAnchor, constant: 10),
             tableScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             tableScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -6),
             tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
@@ -566,6 +580,20 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         handleNewSlipCommand(sender)
     }
 
+    @objc private func handleOpenNotesFolderInFinder(_ sender: Any?) {
+        foldersButton?.flashClickedTick()
+        let folderURL = folderController.rootFolderURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folderURL.path, isDirectory: &isDir), isDir.boolValue else {
+            showBanner("Notes folder is currently unavailable. Use File → Select Notes Folder… to reconnect.", isError: true)
+            return
+        }
+        hideBanner()
+        if !NSWorkspace.shared.open(folderURL) {
+            NSWorkspace.shared.activateFileViewerSelecting([folderURL])
+        }
+    }
+
     @objc private func handleNewSlipCommand(_ sender: Any?) {
         if !mainWindow.isVisible {
             mainWindow.makeKeyAndOrderFront(nil)
@@ -652,6 +680,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         masterSearchField?.layer?.borderColor = outlineCG
         masterSearchField?.layer?.borderWidth = 1
         createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
+        foldersButton?.applyMonochromeStyle(isDark: isDark)
         mainSplitView?.needsDisplay = true
         notesTableView?.needsDisplay = true
     }
