@@ -278,6 +278,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         notesTableView.style = .plain
         notesTableView.backgroundColor = TockslipMonochromePalette.background
         notesTableView.focusRingType = .none
+        notesTableView.allowsMultipleSelection = true
         notesTableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SlipColumn"))
         col.title = "Slips"
@@ -691,57 +692,161 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         tagsTextView = textView
     }
 
+    private var contextMenuTargetEntries: [VaultNoteEntry] = []
+
+    private func selectedSidebarEntries(includingClickedRow clickedRow: Int? = nil) -> [VaultNoteEntry] {
+        let selected = notesTableView.selectedRowIndexes
+        if let row = clickedRow, visibleNotes.indices.contains(row) {
+            if selected.contains(row) && selected.count > 1 {
+                return selected.compactMap { visibleNotes.indices.contains($0) ? visibleNotes[$0] : nil }
+            }
+            return [visibleNotes[row]]
+        }
+        return selected.compactMap { visibleNotes.indices.contains($0) ? visibleNotes[$0] : nil }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === notesContextMenu else { return }
         menu.removeAllItems()
         let clickedRow = notesTableView.clickedRow
-        guard visibleNotes.indices.contains(clickedRow) else { return }
-        let entry = visibleNotes[clickedRow]
-        let isPinned = pinnedNotesStore.isPinned(relativePath: entry.relativePath, inVaultRoot: folderController.rootFolderURL)
+        let targets = selectedSidebarEntries(includingClickedRow: clickedRow)
+        contextMenuTargetEntries = targets
+        guard !targets.isEmpty else { return }
+
+        let count = targets.count
+        let vaultRoot = folderController.rootFolderURL
+        let anyUnpinned = targets.contains { !pinnedNotesStore.isPinned(relativePath: $0.relativePath, inVaultRoot: vaultRoot) }
+        let anyPinned = targets.contains { pinnedNotesStore.isPinned(relativePath: $0.relativePath, inVaultRoot: vaultRoot) }
 
         let openItem = NSMenuItem(
-            title: "Open Note in New Window",
-            action: #selector(handleContextOpenNoteInNewWindow(_:)),
+            title: count > 1 ? "Open \(count) Notes in New Windows" : "Open Note in New Window",
+            action: #selector(handleContextOpenNotesInNewWindows(_:)),
             keyEquivalent: ""
         )
         openItem.target = self
-        openItem.tag = clickedRow
+        menu.addItem(openItem)
 
-        let pinItem = NSMenuItem(
-            title: isPinned ? "Unpin Note" : "Pin Note",
-            action: isPinned ? #selector(handleContextUnpinNote(_:)) : #selector(handleContextPinNote(_:)),
+        if anyUnpinned {
+            let pinItem = NSMenuItem(
+                title: count > 1 ? "Pin \(count) Notes" : "Pin Note",
+                action: #selector(handleContextPinNotes(_:)),
+                keyEquivalent: ""
+            )
+            pinItem.target = self
+            menu.addItem(pinItem)
+        }
+
+        if anyPinned {
+            let unpinItem = NSMenuItem(
+                title: count > 1 ? "Unpin \(count) Notes" : "Unpin Note",
+                action: #selector(handleContextUnpinNotes(_:)),
+                keyEquivalent: ""
+            )
+            unpinItem.target = self
+            menu.addItem(unpinItem)
+        }
+
+        let trashItem = NSMenuItem(
+            title: count > 1 ? "Move \(count) Notes to Trash" : "Move Slip to Trash",
+            action: #selector(handleContextTrashNotes(_:)),
             keyEquivalent: ""
         )
-        pinItem.target = self
-        pinItem.tag = clickedRow
+        trashItem.target = self
+        menu.addItem(trashItem)
 
         // Keep context menu items sorted strictly alphabetically
-        for item in [openItem, pinItem].sorted(by: { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }) {
-            menu.addItem(item)
-        }
+        TockslipMenuSorter.sortRecursively(menu)
     }
 
     @objc private func handleOpenActiveNoteInNewWindow(_ sender: Any?) {
         flushCurrentSession(freezeFilename: true)
-        if let activeURL = currentSession.fileURL {
-            openNoteInNewWindow(at: activeURL)
+        let selected = selectedSidebarEntries()
+        if !selected.isEmpty {
+            for entry in selected {
+                openNoteInNewWindow(at: entry.url)
+            }
             return
         }
-        let selectedRow = notesTableView.selectedRow
-        if visibleNotes.indices.contains(selectedRow) {
-            openNoteInNewWindow(at: visibleNotes[selectedRow].url)
+        if let activeURL = currentSession.fileURL {
+            openNoteInNewWindow(at: activeURL)
             return
         }
         showBanner("Select or save a note first to open it in a new window.", isError: false)
     }
 
-    @objc private func handleContextOpenNoteInNewWindow(_ sender: NSMenuItem) {
-        guard visibleNotes.indices.contains(sender.tag) else { return }
-        let targetURL = visibleNotes[sender.tag].url
-        if targetURL.standardizedFileURL == currentSession.fileURL?.standardizedFileURL {
-            flushCurrentSession(freezeFilename: true)
+    @objc private func handleContextOpenNotesInNewWindows(_ sender: NSMenuItem) {
+        let targets = contextMenuTargetEntries
+        guard !targets.isEmpty else { return }
+        for entry in targets {
+            if entry.url.standardizedFileURL == currentSession.fileURL?.standardizedFileURL {
+                flushCurrentSession(freezeFilename: true)
+            }
+            openNoteInNewWindow(at: entry.url)
         }
-        openNoteInNewWindow(at: targetURL)
+    }
+
+    @objc private func handleContextPinNotes(_ sender: NSMenuItem) {
+        let paths = contextMenuTargetEntries.map(\.relativePath)
+        guard !paths.isEmpty else { return }
+        pinnedNotesStore.pinMany(relativePaths: paths, inVaultRoot: folderController.rootFolderURL)
+        refreshNotesList(synchronous: true, preserveEditorCaret: true)
+    }
+
+    @objc private func handleContextUnpinNotes(_ sender: NSMenuItem) {
+        let paths = contextMenuTargetEntries.map(\.relativePath)
+        guard !paths.isEmpty else { return }
+        pinnedNotesStore.unpinMany(relativePaths: paths, inVaultRoot: folderController.rootFolderURL)
+        refreshNotesList(synchronous: true, preserveEditorCaret: true)
+    }
+
+    @objc private func handleContextTrashNotes(_ sender: NSMenuItem) {
+        let targets = contextMenuTargetEntries.map { (url: $0.url, relativePath: $0.relativePath) }
+        guard !targets.isEmpty else { return }
+        trashNotes(targets)
+    }
+
+    private func trashNotes(_ targets: [(url: URL, relativePath: String)]) {
+        guard !targets.isEmpty else { return }
+        if targets.count > 1 {
+            let alert = NSAlert()
+            alert.messageText = "Move \(targets.count) Notes to Trash?"
+            alert.informativeText = "All \(targets.count) selected notes will be moved to macOS System Trash."
+            alert.addButton(withTitle: "Move to Trash")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+
+        let activeStdURL = currentSession.fileURL?.standardizedFileURL
+        var trashedActive = false
+        var trashedPaths: [String] = []
+        var failedCount = 0
+
+        for entry in targets {
+            let stdURL = entry.url.standardizedFileURL
+            if let popout = popoutNoteWindows[stdURL] {
+                popout.window.close()
+            }
+            do {
+                _ = try folderController.moveNoteToSystemTrash(at: entry.url)
+                trashedPaths.append(entry.relativePath)
+                if stdURL == activeStdURL {
+                    trashedActive = true
+                }
+            } catch {
+                failedCount += 1
+            }
+        }
+
+        if !trashedPaths.isEmpty {
+            pinnedNotesStore.unpinMany(relativePaths: trashedPaths, inVaultRoot: folderController.rootFolderURL)
+        }
+        refreshNotesList(synchronous: true)
+        if trashedActive {
+            startNewEmptySlipSession()
+        }
+        if failedCount > 0 {
+            showBanner("NOT TRASHED — Unable to move \(failedCount) note(s) to System Trash.", isError: true)
+        }
     }
 
     private func openNoteInNewWindow(at url: URL) {
@@ -975,17 +1080,21 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     }
 
     @objc private func handleMoveToTrashCommand(_ sender: Any?) {
-        guard let url = currentSession.fileURL else {
-            startNewEmptySlipSession()
+        let selected = selectedSidebarEntries()
+        if selected.count > 1 {
+            trashNotes(selected.map { (url: $0.url, relativePath: $0.relativePath) })
             return
         }
-        do {
-            _ = try folderController.moveNoteToSystemTrash(at: url)
-            refreshNotesList(synchronous: true)
-            startNewEmptySlipSession()
-        } catch {
-            showBanner("NOT TRASHED — Unable to move current slip to System Trash.", isError: true)
+        guard let url = currentSession.fileURL else {
+            if let only = selected.first {
+                trashNotes([(url: only.url, relativePath: only.relativePath)])
+            } else {
+                startNewEmptySlipSession()
+            }
+            return
         }
+        let rel = selected.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL })?.relativePath ?? url.lastPathComponent
+        trashNotes([(url: url, relativePath: rel)])
     }
 
     // MARK: - Local Rolling Snapshot Recovery Browser (`Cmd + Shift + R`)
@@ -1572,6 +1681,10 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
 
     private func syncSidebarSelectionToCurrentSession() {
         guard let table = notesTableView else { return }
+        // Preserve multi-selection when the user explicitly selected 2+ notes in the sidebar.
+        if table.selectedRowIndexes.count > 1 {
+            return
+        }
         isProgrammaticTableSelection = true
         defer { isProgrammaticTableSelection = false }
         if let activeURL = currentSession.fileURL?.standardizedFileURL,
@@ -1759,6 +1872,10 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             return
         }
         if isProgrammaticTableSelection {
+            return
+        }
+        // When multi-selecting 2+ notes, keep the current editor buffer stable until a single note is selected.
+        if notesTableView.selectedRowIndexes.count != 1 {
             return
         }
         let row = notesTableView.selectedRow

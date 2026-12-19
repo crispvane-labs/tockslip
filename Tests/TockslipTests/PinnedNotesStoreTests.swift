@@ -71,4 +71,19 @@ final class PinnedNotesStoreTests: XCTestCase {
         let filtered = store.filterPinned(entries, inVaultRoot: vault)
         XCTAssertEqual(filtered.map(\.relativePath), ["2026_20_Dec_07_00_00_AM_2_pinned.md"])
     }
+
+    func testBatchPinManyAndUnpinManySupportMultiSelect() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let vault = URL(fileURLWithPath: "/tmp/tockslip-vault-batch", isDirectory: true)
+        let store = PinnedNotesStore(defaults: defaults)
+        let batch = ["note-a.md", "note-b.md", "note-c.md"]
+
+        store.pinMany(relativePaths: batch, inVaultRoot: vault)
+        XCTAssertEqual(store.pinnedPaths(inVaultRoot: vault), Set(batch))
+
+        store.unpinMany(relativePaths: ["note-a.md", "note-c.md"], inVaultRoot: vault)
+        XCTAssertEqual(store.pinnedPaths(inVaultRoot: vault), ["note-b.md"])
+    }
 }

@@ -24,17 +24,31 @@ public final class PinnedNotesStore: @unchecked Sendable {
     }
 
     public func pin(relativePath: String, inVaultRoot vaultRootURL: URL) {
+        pinMany(relativePaths: [relativePath], inVaultRoot: vaultRootURL)
+    }
+
+    public func pinMany(relativePaths: [String], inVaultRoot vaultRootURL: URL) {
+        guard !relativePaths.isEmpty else { return }
         let vaultKey = Self.normalizeVaultKey(vaultRootURL)
         var set = pinnedByVault[vaultKey] ?? []
-        set.insert(Self.normalizeRelativePath(relativePath))
+        for path in relativePaths {
+            set.insert(Self.normalizeRelativePath(path))
+        }
         pinnedByVault[vaultKey] = set
         persist()
     }
 
     public func unpin(relativePath: String, inVaultRoot vaultRootURL: URL) {
+        unpinMany(relativePaths: [relativePath], inVaultRoot: vaultRootURL)
+    }
+
+    public func unpinMany(relativePaths: [String], inVaultRoot vaultRootURL: URL) {
+        guard !relativePaths.isEmpty else { return }
         let vaultKey = Self.normalizeVaultKey(vaultRootURL)
         guard var set = pinnedByVault[vaultKey] else { return }
-        set.remove(Self.normalizeRelativePath(relativePath))
+        for path in relativePaths {
+            set.remove(Self.normalizeRelativePath(path))
+        }
         if set.isEmpty {
             pinnedByVault.removeValue(forKey: vaultKey)
         } else {
