@@ -18,6 +18,7 @@ public enum TockslipShortcutAction: String, CaseIterable, Codable, Sendable {
     case masterBooleanSearchAllSlips
     case moveSlipToTrash
     case newUniqueSlip
+    case openNoteInNewWindow
     case pastePlainText
     case quitTockslip
     case redo
@@ -47,6 +48,7 @@ public enum TockslipShortcutAction: String, CaseIterable, Codable, Sendable {
         case .masterBooleanSearchAllSlips: return "Master Boolean Search All Slips"
         case .moveSlipToTrash: return "Move Slip to Trash"
         case .newUniqueSlip: return "New Unique Slip"
+        case .openNoteInNewWindow: return "Open Note in New Window"
         case .pastePlainText: return "Paste Plain Text"
         case .quitTockslip: return "Quit Tockslip"
         case .redo: return "Redo"
@@ -81,6 +83,8 @@ public enum TockslipShortcutAction: String, CaseIterable, Codable, Sendable {
             return "Settings"
         case .actualFontSize, .resetSidebarWidth, .toggleNotesSidebar, .zoomInFont, .zoomOutFont:
             return "View"
+        case .openNoteInNewWindow:
+            return "Window"
         }
     }
 

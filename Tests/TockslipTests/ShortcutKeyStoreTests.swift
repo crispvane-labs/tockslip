@@ -31,9 +31,11 @@ final class ShortcutKeyStoreTests: XCTestCase {
         let sorted = names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         XCTAssertEqual(names, sorted)
         XCTAssertEqual(names.count, TockslipShortcutAction.allCases.count)
+        XCTAssertTrue(names.contains("Open Note in New Window"))
         XCTAssertTrue(names.contains("Shortcut Keys"))
         XCTAssertTrue(names.contains("Shortcut Keys Settings"))
         XCTAssertTrue(names.contains("Switch Light/Dark modes"))
+        XCTAssertEqual(TockslipShortcutAction.openNoteInNewWindow.menuSection, "Window")
     }
 
     func testAssignPersistConflictResolutionClearAndResetAll() {

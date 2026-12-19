@@ -45,6 +45,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var shortcutSettingsStatusLabel: NSTextField?
     private var tagsWindow: NSWindow?
     private var tagsTextView: InertPlainTextView?
+    private var popoutNoteWindows: [URL: NotePopoutWindowController] = [:]
     private var snapshotsWindow: NSWindow?
     private var snapshotsTableView: NSTableView?
     private var snapshotPreviewView: InertPlainTextView?
@@ -583,8 +584,16 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         viewMenu.addItem(registerMenuItem(for: .zoomOutFont, title: "Zoom Out Font", action: #selector(handleZoomOutFont(_:))))
         viewMenu.addItem(registerMenuItem(for: .actualFontSize, title: "Actual Font Size", action: #selector(handleResetFontZoom(_:))))
 
-        // Sort all top-level menus on the same row as Help alphabetically: Edit, File, Help, Settings, View
-        let topLevelMenus = [editMenu, fileMenu, helpMenu, settingsMenu, viewMenu].sorted {
+        // Window Menu
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(registerMenuItem(
+            for: .openNoteInNewWindow,
+            title: "Open Note in New Window",
+            action: #selector(handleOpenActiveNoteInNewWindow(_:))
+        ))
+
+        // Sort all top-level menus on the same row as Help alphabetically: Edit, File, Help, Settings, View, Window
+        let topLevelMenus = [editMenu, fileMenu, helpMenu, settingsMenu, viewMenu, windowMenu].sorted {
             $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
         }
         for menu in topLevelMenus {
@@ -687,6 +696,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         guard visibleNotes.indices.contains(clickedRow) else { return }
         let entry = visibleNotes[clickedRow]
         let isPinned = pinnedNotesStore.isPinned(relativePath: entry.relativePath, inVaultRoot: folderController.rootFolderURL)
+
+        let openItem = NSMenuItem(
+            title: "Open Note in New Window",
+            action: #selector(handleContextOpenNoteInNewWindow(_:)),
+            keyEquivalent: ""
+        )
+        openItem.target = self
+        openItem.tag = clickedRow
+
         let pinItem = NSMenuItem(
             title: isPinned ? "Unpin Note" : "Pin Note",
             action: isPinned ? #selector(handleContextUnpinNote(_:)) : #selector(handleContextPinNote(_:)),
@@ -694,7 +712,71 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         )
         pinItem.target = self
         pinItem.tag = clickedRow
-        menu.addItem(pinItem)
+
+        // Keep context menu items sorted strictly alphabetically
+        for item in [openItem, pinItem].sorted(by: { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }) {
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func handleOpenActiveNoteInNewWindow(_ sender: Any?) {
+        flushCurrentSession(freezeFilename: true)
+        if let activeURL = currentSession.fileURL {
+            openNoteInNewWindow(at: activeURL)
+            return
+        }
+        let selectedRow = notesTableView.selectedRow
+        if visibleNotes.indices.contains(selectedRow) {
+            openNoteInNewWindow(at: visibleNotes[selectedRow].url)
+            return
+        }
+        showBanner("Select or save a note first to open it in a new window.", isError: false)
+    }
+
+    @objc private func handleContextOpenNoteInNewWindow(_ sender: NSMenuItem) {
+        guard visibleNotes.indices.contains(sender.tag) else { return }
+        let targetURL = visibleNotes[sender.tag].url
+        if targetURL.standardizedFileURL == currentSession.fileURL?.standardizedFileURL {
+            flushCurrentSession(freezeFilename: true)
+        }
+        openNoteInNewWindow(at: targetURL)
+    }
+
+    private func openNoteInNewWindow(at url: URL) {
+        let key = url.standardizedFileURL
+        if let existing = popoutNoteWindows[key] {
+            existing.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        do {
+            let readRes = try folderController.readNoteResultCoordinated(at: url)
+            let controller = NotePopoutWindowController(
+                fileURL: url,
+                initialContent: readRes.text,
+                isNonUTF8Legacy: !readRes.isValidUTF8,
+                rawDiskSHA256: readRes.rawSHA256,
+                folderController: folderController,
+                onSaved: { [weak self] savedURL, updatedText in
+                    guard let self else { return }
+                    if savedURL.standardizedFileURL == self.currentSession.fileURL?.standardizedFileURL {
+                        self.isProgrammaticBufferLoad = true
+                        self.editorTextView.string = updatedText
+                        self.editorTextView.applyTwoPrimitiveStyling()
+                        self.isProgrammaticBufferLoad = false
+                    }
+                    self.refreshNotesList(synchronous: false, preserveEditorCaret: true)
+                },
+                onClose: { [weak self] closedURL in
+                    self?.popoutNoteWindows.removeValue(forKey: closedURL.standardizedFileURL)
+                }
+            )
+            popoutNoteWindows[key] = controller
+            controller.applyMonochromeStyle(isDark: isEffectiveDarkAppearance())
+            controller.window.makeKeyAndOrderFront(nil)
+            hideBanner()
+        } catch {
+            showBanner("Unable to open note in a new window.", isError: true)
+        }
     }
 
     @objc private func handleContextPinNote(_ sender: NSMenuItem) {
@@ -802,6 +884,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         tagsButton?.applyMonochromeStyle(isDark: isDark)
         tagsWindow?.backgroundColor = isDark ? .black : .white
         tagsTextView?.applyTwoPrimitiveStyling()
+        for popout in popoutNoteWindows.values {
+            popout.applyMonochromeStyle(isDark: isDark)
+        }
         mainSplitView?.needsDisplay = true
         notesTableView?.needsDisplay = true
     }
@@ -1700,6 +1785,103 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             isProgrammaticBufferLoad = false
         } catch {
             showBanner("Unable to read selected slip from the notes folder.", isError: true)
+        }
+    }
+}
+
+/// Independent editable pop-out window for viewing and editing a Markdown slip side-by-side.
+@MainActor
+private final class NotePopoutWindowController: NSObject, NSWindowDelegate, NSTextViewDelegate {
+    let window: NSWindow
+    private let textView: InertPlainTextView
+    private let folderController: VaultFolderController
+    private var session: ActiveNoteSession
+    private var saveWorkItem: DispatchWorkItem?
+    private let onSaved: (URL, String) -> Void
+    private let onClose: (URL) -> Void
+
+    init(
+        fileURL: URL,
+        initialContent: String,
+        isNonUTF8Legacy: Bool,
+        rawDiskSHA256: String?,
+        folderController: VaultFolderController,
+        onSaved: @escaping (URL, String) -> Void,
+        onClose: @escaping (URL) -> Void
+    ) {
+        self.folderController = folderController
+        self.session = ActiveNoteSession(
+            existingURL: fileURL,
+            content: initialContent,
+            isNonUTF8Legacy: isNonUTF8Legacy,
+            rawDiskSHA256: rawDiskSHA256
+        )
+        self.onSaved = onSaved
+        self.onClose = onClose
+
+        let rect = NSRect(x: 0, y: 0, width: 680, height: 560)
+        self.window = NSWindow(
+            contentRect: rect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        self.window.isReleasedWhenClosed = false
+        self.window.contentMinSize = NSSize(width: 420, height: 320)
+        self.window.backgroundColor = TockslipMonochromePalette.background
+        self.window.title = "Tockslip — \(fileURL.lastPathComponent)"
+        self.window.center()
+
+        let scroll = NSScrollView(frame: rect)
+        scroll.autoresizingMask = [.width, .height]
+
+        self.textView = InertPlainTextView()
+        self.textView.isEditable = true
+        self.textView.string = initialContent
+        self.textView.applyTwoPrimitiveStyling()
+        self.textView.configureForScrollView(scroll)
+
+        super.init()
+        self.window.delegate = self
+        self.textView.delegate = self
+        self.window.contentView = scroll
+    }
+
+    func applyMonochromeStyle(isDark: Bool) {
+        window.backgroundColor = isDark ? .black : .white
+        textView.applyTwoPrimitiveStyling()
+    }
+
+    func textDidChange(_ notification: Notification) {
+        session.buffer = textView.string
+        session.isDirty = true
+        textView.applyTwoPrimitiveStyling()
+        saveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.flushSave()
+        }
+        saveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    func flushSave() {
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
+        guard session.isDirty else { return }
+        if let outcome = try? folderController.saveSession(session, allowAutoSlugRename: false) {
+            switch outcome {
+            case .saved(let url), .conflictForked(let url):
+                onSaved(url, session.buffer)
+            default:
+                break
+            }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        flushSave()
+        if let url = session.fileURL {
+            onClose(url)
         }
     }
 }
