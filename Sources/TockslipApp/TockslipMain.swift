@@ -310,17 +310,17 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
         // never intercepts hover or click-drag events on the 12 pt split-view divider handle.
         NSLayoutConstraint.activate([
-            createNewNoteButton.topAnchor.constraint(equalTo: sidebarContainer.topAnchor, constant: 12),
-            createNewNoteButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
-            createNewNoteButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
-            createNewNoteButton.heightAnchor.constraint(equalToConstant: 32),
-
-            masterSearchField.topAnchor.constraint(equalTo: createNewNoteButton.bottomAnchor, constant: 8),
+            masterSearchField.topAnchor.constraint(equalTo: sidebarContainer.topAnchor, constant: 12),
             masterSearchField.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
             masterSearchField.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
             masterSearchField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
 
-            foldersButton.topAnchor.constraint(equalTo: masterSearchField.bottomAnchor, constant: 8),
+            createNewNoteButton.topAnchor.constraint(equalTo: masterSearchField.bottomAnchor, constant: 8),
+            createNewNoteButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
+            createNewNoteButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
+            createNewNoteButton.heightAnchor.constraint(equalToConstant: 32),
+
+            foldersButton.topAnchor.constraint(equalTo: createNewNoteButton.bottomAnchor, constant: 8),
             foldersButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
             foldersButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
             foldersButton.heightAnchor.constraint(equalToConstant: 32),
