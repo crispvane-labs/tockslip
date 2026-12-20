@@ -251,7 +251,7 @@ class VaultRepositoryAndSessionTest {
     }
 
     @Test
-    fun liveSync_silentSafRemoteEditAppendingLogan_hotReloadsSubSecondAndSupportsRoundTripRevert() = runTest {
+    fun liveSync_silentSafRemoteEditAppendingCloud_hotReloadsSubSecondAndSupportsRoundTripRevert() = runTest {
         val tmpRoot = Files.createTempDirectory("tockslip-livesync-test").toFile()
         try {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -286,18 +286,18 @@ class VaultRepositoryAndSessionTest {
             assertEquals("pixel test 9", session.editorValue.text)
 
             // 2. Within 5s (inside 30s settle window, silent provider with NO observer callback and quantized mtime),
-            // macOS saves "pixel test 9 Logan".
+            // macOS saves "pixel test 9 cloud".
             clock.advance(5_000L)
-            fakeSaf.modifySilentlyInPlace(createdUri!!, "pixel test 9 Logan", bumpModified = false)
+            fakeSaf.modifySilentlyInPlace(createdUri!!, "pixel test 9 cloud", bumpModified = false)
 
             advanceTimeBy(400L)
             runCurrent()
 
-            assertEquals("pixel test 9 Logan", session.editorValue.text)
+            assertEquals("pixel test 9 cloud", session.editorValue.text)
             assertEquals(TextRange(18, 18), session.editorValue.selection)
             assertTrue(fakeSaf.refreshRequests.isNotEmpty())
 
-            // 3. Bidirectional A -> AB -> A round-trip: macOS deletes " Logan" 2s later back to "pixel test 9".
+            // 3. Bidirectional A -> AB -> A round-trip: macOS deletes " cloud" 2s later back to "pixel test 9".
             clock.advance(2_000L)
             fakeSaf.modifySilentlyInPlace(createdUri, "pixel test 9", bumpModified = true)
 
@@ -353,13 +353,13 @@ class VaultRepositoryAndSessionTest {
             val newUri = fakeSaf.replaceViaDesktopAtomicSwapKeepingTrashedStream(
                 oldUri = oldUri,
                 displayName = filename,
-                newContent = "pixel test 9 Logan",
+                newContent = "pixel test 9 cloud",
             )
 
             advanceTimeBy(1_600L)
             runCurrent()
 
-            assertEquals("pixel test 9 Logan", session.editorValue.text)
+            assertEquals("pixel test 9 cloud", session.editorValue.text)
             assertEquals(newUri, session.activeSlip?.safUriString)
             assertNull(session.banner)
 
@@ -401,14 +401,14 @@ class VaultRepositoryAndSessionTest {
             runCurrent()
 
             val docUri = session.activeSlip!!.safUriString!!
-            fakeSaf.modifySilentlyInPlace(docUri, "pixel test 9 Logan", bumpModified = true)
+            fakeSaf.modifySilentlyInPlace(docUri, "pixel test 9 cloud", bumpModified = true)
             fakeSaf.fireObserverNotification()
 
             // Wakes within 60 ms (well under the 350 ms poll cadence)!
             advanceTimeBy(60L)
             runCurrent()
 
-            assertEquals("pixel test 9 Logan", session.editorValue.text)
+            assertEquals("pixel test 9 cloud", session.editorValue.text)
 
             session.setForegroundLiveSyncActive(false)
             runCurrent()

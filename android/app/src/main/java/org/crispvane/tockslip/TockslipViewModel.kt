@@ -54,10 +54,46 @@ class TockslipViewModel(
     )
         private set
 
+    var showWordCharStatusBar by mutableStateOf(uiPrefs.getBoolean(KEY_WORD_CHAR_STATUS_BAR, true))
+        private set
+
+    var showLineNumbers by mutableStateOf(uiPrefs.getBoolean(KEY_LINE_NUMBERS, true))
+        private set
+
+    var hideMarkdownSyntax by mutableStateOf(uiPrefs.getBoolean(KEY_HIDE_MARKDOWN_SYNTAX, false))
+        private set
+
+    var pinnedSlipIds by mutableStateOf<Set<String>>(
+        uiPrefs.getStringSet(KEY_PINNED_SLIP_IDS, emptySet())?.toSet() ?: emptySet(),
+    )
+        private set
+
     fun setDarkModeEnabled(enabled: Boolean) {
         darkModeOverride = enabled
         uiPrefs.edit { putBoolean(KEY_DARK_MODE, enabled) }
         refreshWidgetsAsync()
+    }
+
+    fun setWordCharStatusBarVisible(visible: Boolean) {
+        showWordCharStatusBar = visible
+        uiPrefs.edit { putBoolean(KEY_WORD_CHAR_STATUS_BAR, visible) }
+    }
+
+    fun setLineNumbersVisible(visible: Boolean) {
+        showLineNumbers = visible
+        uiPrefs.edit { putBoolean(KEY_LINE_NUMBERS, visible) }
+    }
+
+    fun setHideMarkdownSyntaxEnabled(hidden: Boolean) {
+        hideMarkdownSyntax = hidden
+        uiPrefs.edit { putBoolean(KEY_HIDE_MARKDOWN_SYNTAX, hidden) }
+    }
+
+    fun togglePinSlip(slipId: String) {
+        val next = pinnedSlipIds.toMutableSet()
+        if (!next.add(slipId)) next.remove(slipId)
+        pinnedSlipIds = next
+        uiPrefs.edit { putStringSet(KEY_PINNED_SLIP_IDS, next) }
     }
 
     fun onSafFolderSelected(uri: Uri) {
@@ -81,5 +117,9 @@ class TockslipViewModel(
         const val KEY_ACTIVE_SLIP_ID = "active_slip_id"
         const val PREFS_UI = "tockslip_ui_prefs"
         const val KEY_DARK_MODE = "dark_mode_enabled"
+        const val KEY_WORD_CHAR_STATUS_BAR = "word_char_status_bar_visible"
+        const val KEY_LINE_NUMBERS = "line_numbers_visible"
+        const val KEY_HIDE_MARKDOWN_SYNTAX = "hide_markdown_syntax_enabled"
+        const val KEY_PINNED_SLIP_IDS = "pinned_slip_ids"
     }
 }

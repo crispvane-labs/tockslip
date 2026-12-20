@@ -41,12 +41,19 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,8 +92,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -97,12 +106,16 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import org.crispvane.tockslip.core.NoteFindReplaceEngine
+import org.crispvane.tockslip.core.NoteStatsCounter
+import org.crispvane.tockslip.core.VaultTagsIndex
 import org.crispvane.tockslip.session.SlipEditorSession
 import org.crispvane.tockslip.storage.SnapshotEntry
 import org.crispvane.tockslip.ui.InertMarkdownEditor
 import org.crispvane.tockslip.ui.MasterSearchSheetContent
 import org.crispvane.tockslip.ui.OfflineHelpSheetContent
 import org.crispvane.tockslip.ui.SnapshotRecoverySheetContent
+import org.crispvane.tockslip.ui.TagsIndexSheetContent
 import org.crispvane.tockslip.ui.TockslipTheme
 import org.crispvane.tockslip.ui.readClipboardAsPlainUtf8
 import org.crispvane.tockslip.ui.tockslipNewNoteButtonColor
@@ -145,8 +158,16 @@ class MainActivity : ComponentActivity() {
                 TockslipRootScreen(
                     session = viewModel.session,
                     darkTheme = darkTheme,
+                    showWordCharStatusBar = viewModel.showWordCharStatusBar,
+                    showLineNumbers = viewModel.showLineNumbers,
+                    hideMarkdownSyntax = viewModel.hideMarkdownSyntax,
+                    pinnedSlipIds = viewModel.pinnedSlipIds,
                     openSearchTrigger = openSearchTrigger,
                     onToggleDarkMode = viewModel::setDarkModeEnabled,
+                    onToggleWordCharStatusBar = viewModel::setWordCharStatusBarVisible,
+                    onToggleLineNumbers = viewModel::setLineNumbersVisible,
+                    onToggleHideMarkdownSyntax = viewModel::setHideMarkdownSyntaxEnabled,
+                    onTogglePinSlip = viewModel::togglePinSlip,
                     currentSafTreeUri = {
                         viewModel.repository.getSafTreeUriString()?.let { runCatching { it.toUri() }.getOrNull() }
                     },
@@ -187,8 +208,16 @@ class MainActivity : ComponentActivity() {
 internal fun TockslipRootScreen(
     session: SlipEditorSession,
     darkTheme: Boolean,
+    showWordCharStatusBar: Boolean = true,
+    showLineNumbers: Boolean = true,
+    hideMarkdownSyntax: Boolean = false,
+    pinnedSlipIds: Set<String> = emptySet(),
     openSearchTrigger: Int = 0,
     onToggleDarkMode: (Boolean) -> Unit,
+    onToggleWordCharStatusBar: (Boolean) -> Unit = {},
+    onToggleLineNumbers: (Boolean) -> Unit = {},
+    onToggleHideMarkdownSyntax: (Boolean) -> Unit = {},
+    onTogglePinSlip: (String) -> Unit = {},
     currentSafTreeUri: () -> Uri?,
     onSafFolderSelected: (Uri) -> Unit,
 ) {
@@ -204,6 +233,8 @@ internal fun TockslipRootScreen(
     }
     var showHelpSheet by rememberSaveable { mutableStateOf(false) }
     var showSnapshotsSheet by rememberSaveable { mutableStateOf(false) }
+    var showTagsSheet by rememberSaveable { mutableStateOf(false) }
+    var tagsSaveStatus by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -211,6 +242,31 @@ internal fun TockslipRootScreen(
 
     var showInNoteFindBar by rememberSaveable { mutableStateOf(false) }
     var inNoteFindQuery by rememberSaveable { mutableStateOf("") }
+    var inNoteReplaceText by rememberSaveable { mutableStateOf("") }
+    var inNoteCaseSensitive by rememberSaveable { mutableStateOf(false) }
+    var inNoteCurrentMatchIdx by rememberSaveable { mutableIntStateOf(-1) }
+
+    val tagsMarkdown = remember(session.searchResults, showTagsSheet) {
+        if (showTagsSheet) {
+            val tags = VaultTagsIndex.collectAlphabeticalHashtags(session.searchResults)
+            VaultTagsIndex.formattedReadOnlyTagsText(tags)
+        } else {
+            ""
+        }
+    }
+
+    val saveTagsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(tagsMarkdown.toByteArray(Charsets.UTF_8))
+                }
+            }.isSuccess
+            tagsSaveStatus = if (ok) "Saved Tags Markdown note." else "Unable to save Tags Markdown note."
+        }
+    }
 
     fun startNewBlankSlip() = session.startNewBlankSlip()
 
@@ -249,8 +305,62 @@ internal fun TockslipRootScreen(
         session.flush()
     }
 
-    val inNoteMatchCount = remember(editorValue.text, inNoteFindQuery) {
-        if (inNoteFindQuery.isEmpty()) 0 else countLiteralOccurrences(editorValue.text, inNoteFindQuery)
+    val inNoteMatches = remember(editorValue.text, inNoteFindQuery, inNoteCaseSensitive) {
+        NoteFindReplaceEngine.matchRanges(inNoteFindQuery, editorValue.text, inNoteCaseSensitive)
+    }
+    val inNoteMatchCount = inNoteMatches.size
+    val liveWordCharStatus = remember(editorValue.text, showWordCharStatusBar) {
+        if (showWordCharStatusBar) NoteStatsCounter.formattedStatusText(editorValue.text) else ""
+    }
+
+    fun selectInNoteMatch(index: Int) {
+        if (index !in inNoteMatches.indices) return
+        inNoteCurrentMatchIdx = index
+        val r = inNoteMatches[index]
+        session.onEditorValueChange(editorValue.copy(selection = TextRange(r.first, r.last + 1)))
+    }
+
+    fun findNextInNote() {
+        val next = NoteFindReplaceEngine.nextMatchIndex(inNoteMatches, editorValue.selection.max) ?: return
+        selectInNoteMatch(next)
+    }
+
+    fun findPrevInNote() {
+        val prev = NoteFindReplaceEngine.previousMatchIndex(inNoteMatches, editorValue.selection.min) ?: return
+        selectInNoteMatch(prev)
+    }
+
+    fun replaceCurrentInNote() {
+        if (inNoteFindQuery.isEmpty() || session.isReadOnly) return
+        val selStart = editorValue.selection.min.coerceIn(0, editorValue.text.length)
+        val selEnd = editorValue.selection.max.coerceIn(selStart, editorValue.text.length)
+        val selectedSlice = editorValue.text.substring(selStart, selEnd)
+        val matchesSel = selectedSlice.isNotEmpty() && selectedSlice.equals(inNoteFindQuery, ignoreCase = !inNoteCaseSensitive)
+        if (!matchesSel) {
+            findNextInNote()
+            return
+        }
+        val updated = buildString {
+            append(editorValue.text, 0, selStart)
+            append(inNoteReplaceText)
+            append(editorValue.text, selEnd, editorValue.text.length)
+        }
+        val newCursor = selStart + inNoteReplaceText.length
+        session.onEditorValueChange(TextFieldValue(text = updated, selection = TextRange(newCursor, newCursor)))
+    }
+
+    fun replaceAllInNote() {
+        if (inNoteFindQuery.isEmpty() || session.isReadOnly) return
+        val (updated, count) = NoteFindReplaceEngine.replacingAll(
+            query = inNoteFindQuery,
+            replacement = inNoteReplaceText,
+            text = editorValue.text,
+            caseSensitive = inNoteCaseSensitive,
+        )
+        if (count > 0) {
+            session.onEditorValueChange(TextFieldValue(text = updated, selection = TextRange(updated.length)))
+            inNoteCurrentMatchIdx = -1
+        }
     }
 
     Scaffold(
@@ -340,45 +450,13 @@ internal fun TockslipRootScreen(
                             containerColor = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Master Search") },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showSearchSheet = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Find in Note") },
-                                leadingIcon = { Icon(Icons.Default.FindInPage, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showInNoteFindBar = !showInNoteFindBar
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Paste Plain Text") },
-                                leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    pastePlainFromClipboard()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Local Recovery Snapshots") },
-                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    openSnapshotsSheet()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Sync Vault Now") },
-                                leadingIcon = { Icon(Icons.Default.Sync, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    session.forceSyncNow()
-                                },
+                            val switchColors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.outline,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surface,
+                                uncheckedBorderColor = MaterialTheme.colorScheme.outline,
                             )
                             DropdownMenuItem(
                                 text = { Text("Dark Mode") },
@@ -389,28 +467,84 @@ internal fun TockslipRootScreen(
                                     )
                                 },
                                 trailingIcon = {
-                                    Switch(
-                                        checked = darkTheme,
-                                        onCheckedChange = null,
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                            checkedBorderColor = MaterialTheme.colorScheme.outline,
-                                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                                            uncheckedTrackColor = MaterialTheme.colorScheme.surface,
-                                            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                                        ),
-                                    )
+                                    Switch(checked = darkTheme, onCheckedChange = null, colors = switchColors)
                                 },
                                 modifier = Modifier.testTag("dark-mode-toggle"),
                                 onClick = { onToggleDarkMode(!darkTheme) },
                             )
                             DropdownMenuItem(
-                                text = { Text("Select SAF Vault Folder") },
-                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                text = { Text("Delete Slip Safely") },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                                enabled = activeSlip != null,
                                 onClick = {
                                     showOverflowMenu = false
-                                    runCatching { safLauncher.launch(currentSafTreeUri()) }
+                                    showDeleteConfirm = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Find & Replace in Note") },
+                                leadingIcon = { Icon(Icons.Default.FindInPage, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showInNoteFindBar = !showInNoteFindBar
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Hide Markdown Syntax") },
+                                leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+                                trailingIcon = {
+                                    Switch(checked = hideMarkdownSyntax, onCheckedChange = null, colors = switchColors)
+                                },
+                                onClick = { onToggleHideMarkdownSyntax(!hideMarkdownSyntax) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Line Numbers") },
+                                leadingIcon = { Icon(Icons.Default.FormatListNumbered, contentDescription = null) },
+                                trailingIcon = {
+                                    Switch(checked = showLineNumbers, onCheckedChange = null, colors = switchColors)
+                                },
+                                onClick = { onToggleLineNumbers(!showLineNumbers) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Local Recovery Snapshots") },
+                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    openSnapshotsSheet()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Master Search") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showSearchSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Offline Help & Privacy Policy") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showHelpSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Paste Plain Text") },
+                                leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    pastePlainFromClipboard()
+                                },
+                            )
+                            val activeIsPinned = activeSlip != null && activeSlip.id in pinnedSlipIds
+                            DropdownMenuItem(
+                                text = { Text(if (activeIsPinned) "Unpin Current Slip" else "Pin Current Slip") },
+                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
+                                enabled = activeSlip != null,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    activeSlip?.let { onTogglePinSlip(it.id) }
                                 },
                             )
                             DropdownMenuItem(
@@ -423,49 +557,109 @@ internal fun TockslipRootScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Delete Slip Safely") },
-                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
-                                enabled = activeSlip != null,
+                                text = { Text("Select SAF Vault Folder") },
+                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
-                                    showDeleteConfirm = true
+                                    runCatching { safLauncher.launch(currentSafTreeUri()) }
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Offline Help & Privacy Policy") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null) },
+                                text = { Text("Sync Vault Now") },
+                                leadingIcon = { Icon(Icons.Default.Sync, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
-                                    showHelpSheet = true
+                                    session.forceSyncNow()
                                 },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Tags (A–Z)") },
+                                leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    tagsSaveStatus = null
+                                    showTagsSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Word & Character Count Status Bar") },
+                                leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                                trailingIcon = {
+                                    Switch(checked = showWordCharStatusBar, onCheckedChange = null, colors = switchColors)
+                                },
+                                onClick = { onToggleWordCharStatusBar(!showWordCharStatusBar) },
                             )
                         }
                     }
                 }
                 if (showInNoteFindBar) {
-                    Row(
+                    val monoBtnColors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.onBackground,
+                        contentColor = MaterialTheme.colorScheme.background,
+                    )
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        OutlinedTextField(
-                            value = inNoteFindQuery,
-                            onValueChange = { inNoteFindQuery = it },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "$inNoteMatchCount",
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        IconButton(onClick = {
-                            showInNoteFindBar = false
-                            inNoteFindQuery = ""
-                        }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close in-note find")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = inNoteFindQuery,
+                                onValueChange = {
+                                    inNoteFindQuery = it
+                                    inNoteCurrentMatchIdx = -1
+                                },
+                                placeholder = { Text("Find") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val shownIdx = if (inNoteCurrentMatchIdx in inNoteMatches.indices) inNoteCurrentMatchIdx + 1 else 0
+                            Text(
+                                text = "$shownIdx/$inNoteMatchCount",
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            TextButton(onClick = { findPrevInNote() }) { Text("Prev") }
+                            TextButton(onClick = { findNextInNote() }) { Text("Next") }
+                            TextButton(onClick = { inNoteCaseSensitive = !inNoteCaseSensitive }) {
+                                Text(if (inNoteCaseSensitive) "✓ Aa" else "Aa")
+                            }
+                            IconButton(onClick = {
+                                showInNoteFindBar = false
+                                inNoteFindQuery = ""
+                                inNoteReplaceText = ""
+                                inNoteCurrentMatchIdx = -1
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close find and replace")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = inNoteReplaceText,
+                                onValueChange = { inNoteReplaceText = it },
+                                placeholder = { Text("Replace") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = { replaceCurrentInNote() },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = monoBtnColors,
+                            ) { Text("Replace") }
+                            Button(
+                                onClick = { replaceAllInNote() },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = monoBtnColors,
+                            ) { Text("All") }
                         }
                     }
                 }
@@ -503,6 +697,21 @@ internal fun TockslipRootScreen(
                         thickness = 1.dp,
                         color = MaterialTheme.colorScheme.outline,
                     )
+                    if (showWordCharStatusBar) {
+                        Text(
+                            text = liveWordCharStatus,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -530,6 +739,8 @@ internal fun TockslipRootScreen(
             onValueChange = session::onEditorValueChange,
             focusTrigger = session.focusTrigger,
             readOnly = session.isReadOnly,
+            showLineNumbers = showLineNumbers,
+            hideMarkdownSyntax = hideMarkdownSyntax,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -545,9 +756,28 @@ internal fun TockslipRootScreen(
                 query = session.searchQuery,
                 onQueryChange = session::onSearchQueryChange,
                 slips = session.searchResults,
+                pinnedSlipIds = pinnedSlipIds,
+                onTogglePinSlip = onTogglePinSlip,
                 onSelectSlip = { selected ->
                     session.openSlip(selected)
                     showSearchSheet = false
+                },
+            )
+        }
+    }
+
+    if (showTagsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showTagsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
+            TagsIndexSheetContent(
+                tagsMarkdown = tagsMarkdown,
+                statusMessage = tagsSaveStatus,
+                onSaveTagsClick = {
+                    runCatching { saveTagsLauncher.launch(VaultTagsIndex.defaultExportFilename()) }
                 },
             )
         }

@@ -6,19 +6,29 @@ package org.crispvane.tockslip.ui
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -28,6 +38,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,8 +46,12 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.crispvane.tockslip.core.LineNumberCalculator
+import org.crispvane.tockslip.core.MarkdownSyntaxHider
 import org.crispvane.tockslip.core.TockslipNativeBridge
 
 internal val TockslipEditorKeyboardOptions = KeyboardOptions(
@@ -59,12 +74,16 @@ fun InertMarkdownEditor(
     focusTrigger: Int,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
+    showLineNumbers: Boolean = false,
+    hideMarkdownSyntax: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
     val view = LocalView.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val textColor = MaterialTheme.colorScheme.onBackground
+    val bgColor = MaterialTheme.colorScheme.background
+    val outlineColor = MaterialTheme.colorScheme.outline
 
     LaunchedEffect(focusTrigger) {
         runCatching { focusRequester.requestFocus() }
@@ -85,66 +104,137 @@ fun InertMarkdownEditor(
         }
     }
 
-    val atxVisualTransformation = remember(primaryColor, value.text, cachedHeaders) {
+    val syntaxAnalysis = remember(value.text, hideMarkdownSyntax) {
+        if (hideMarkdownSyntax && value.text.isNotEmpty()) {
+            MarkdownSyntaxHider.analyze(value.text)
+        } else {
+            null
+        }
+    }
+
+    val atxVisualTransformation = remember(primaryColor, value.text, cachedHeaders, syntaxAnalysis) {
         VisualTransformation { rawText ->
             val source = rawText.text
-            if (source.isEmpty() || cachedHeaders.isEmpty()) {
+            if (source.isEmpty() || (cachedHeaders.isEmpty() && syntaxAnalysis == null)) {
                 return@VisualTransformation TransformedText(rawText, OffsetMapping.Identity)
             }
             val builder = AnnotatedString.Builder(source)
-            val byteOffsets = IntArray(cachedHeaders.size * 2)
-            cachedHeaders.forEachIndexed { index, h ->
-                byteOffsets[index * 2] = h.byteStart
-                byteOffsets[index * 2 + 1] = h.byteEnd
-            }
-            val charIndices = utf8ByteOffsetsToCharIndices(source, byteOffsets)
-            cachedHeaders.forEachIndexed { index, h ->
-                val startChar = charIndices[index * 2]
-                val endChar = charIndices[index * 2 + 1]
-                if (startChar < endChar && endChar <= source.length) {
-                    val sizeSp = when (h.level) {
-                        1 -> 22.sp
-                        2 -> 19.sp
-                        3 -> 17.sp
-                        else -> 16.sp
+            if (cachedHeaders.isNotEmpty()) {
+                val byteOffsets = IntArray(cachedHeaders.size * 2)
+                cachedHeaders.forEachIndexed { index, h ->
+                    byteOffsets[index * 2] = h.byteStart
+                    byteOffsets[index * 2 + 1] = h.byteEnd
+                }
+                val charIndices = utf8ByteOffsetsToCharIndices(source, byteOffsets)
+                cachedHeaders.forEachIndexed { index, h ->
+                    val startChar = charIndices[index * 2]
+                    val endChar = charIndices[index * 2 + 1]
+                    if (startChar < endChar && endChar <= source.length) {
+                        val sizeSp = when (h.level) {
+                            1 -> 22.sp
+                            2 -> 19.sp
+                            3 -> 17.sp
+                            else -> 16.sp
+                        }
+                        builder.addStyle(
+                            SpanStyle(
+                                color = primaryColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = sizeSp,
+                            ),
+                            start = startChar,
+                            end = endChar,
+                        )
                     }
-                    builder.addStyle(
-                        SpanStyle(
-                            color = primaryColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = sizeSp,
-                        ),
-                        start = startChar,
-                        end = endChar,
-                    )
+                }
+            }
+            if (syntaxAnalysis != null) {
+                for (r in syntaxAnalysis.boldRanges) {
+                    if (r.first <= r.last && r.last + 1 <= source.length) {
+                        builder.addStyle(SpanStyle(fontWeight = FontWeight.Bold), r.first, r.last + 1)
+                    }
+                }
+                for (r in syntaxAnalysis.italicRanges) {
+                    if (r.first <= r.last && r.last + 1 <= source.length) {
+                        builder.addStyle(SpanStyle(fontStyle = FontStyle.Italic), r.first, r.last + 1)
+                    }
+                }
+                for (r in syntaxAnalysis.strikeRanges) {
+                    if (r.first <= r.last && r.last + 1 <= source.length) {
+                        builder.addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), r.first, r.last + 1)
+                    }
+                }
+                for (r in syntaxAnalysis.hiddenDelimiterRanges) {
+                    if (r.first <= r.last && r.last + 1 <= source.length) {
+                        builder.addStyle(
+                            SpanStyle(color = Color.Transparent, fontSize = 0.01.sp),
+                            r.first,
+                            r.last + 1,
+                        )
+                    }
                 }
             }
             TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
         }
     }
 
-    BasicTextField(
-        value = value,
-        onValueChange = { incoming -> onValueChange(enforcePlainTextNoVisualEmoji(incoming)) },
-        readOnly = readOnly,
+    val totalLines = remember(value.text, showLineNumbers) {
+        if (showLineNumbers) LineNumberCalculator.lineCount(value.text) else 0
+    }
+
+    Row(
         modifier = modifier
             .fillMaxSize()
-            .focusRequester(focusRequester)
-            .verticalScroll(scrollState)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        textStyle = TextStyle(
-            color = textColor,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 15.5.sp,
-            lineHeight = 25.sp,
-            platformStyle = PlatformTextStyle(
-                emojiSupportMatch = EmojiSupportMatch.None,
+            .background(bgColor),
+    ) {
+        if (showLineNumbers) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .verticalScroll(scrollState)
+                    .background(bgColor)
+                    .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 16.dp)
+                    .widthIn(min = 28.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                val gutterText = remember(totalLines) {
+                    (1..totalLines).joinToString("\n")
+                }
+                Text(
+                    text = gutterText,
+                    color = textColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.5.sp,
+                    lineHeight = 25.sp,
+                    textAlign = TextAlign.End,
+                )
+            }
+            VerticalDivider(thickness = 1.dp, color = outlineColor)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = { incoming -> onValueChange(enforcePlainTextNoVisualEmoji(incoming)) },
+            readOnly = readOnly,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .focusRequester(focusRequester)
+                .verticalScroll(scrollState)
+                .padding(horizontal = if (showLineNumbers) 14.dp else 20.dp, vertical = 16.dp),
+            textStyle = TextStyle(
+                color = textColor,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.5.sp,
+                lineHeight = 25.sp,
+                platformStyle = PlatformTextStyle(
+                    emojiSupportMatch = EmojiSupportMatch.None,
+                ),
             ),
-        ),
-        keyboardOptions = TockslipEditorKeyboardOptions,
-        cursorBrush = SolidColor(primaryColor),
-        visualTransformation = atxVisualTransformation,
-    )
+            keyboardOptions = TockslipEditorKeyboardOptions,
+            cursorBrush = SolidColor(primaryColor),
+            visualTransformation = atxVisualTransformation,
+        )
+    }
 }
 
 internal fun insertPlainTextAtSelection(current: TextFieldValue, plainText: String): TextFieldValue {

@@ -15,18 +15,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,18 +72,40 @@ fun MasterSearchSheetContent(
     query: String,
     onQueryChange: (String) -> Unit,
     slips: List<SlipRecord>,
+    pinnedSlipIds: Set<String> = emptySet(),
+    onTogglePinSlip: (String) -> Unit = {},
     onSelectSlip: (SlipRecord) -> Unit,
 ) {
+    var showPinnedOnly by remember { mutableStateOf(false) }
+    val displayedSlips = remember(slips, pinnedSlipIds, showPinnedOnly) {
+        if (showPinnedOnly) slips.filter { it.id in pinnedSlipIds } else slips
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Text(
-            text = "Master Search (Offline • Zero History)",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Master Search (Offline • Zero History)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Button(
+                onClick = { showPinnedOnly = !showPinnedOnly },
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.onBackground,
+                    contentColor = MaterialTheme.colorScheme.background,
+                ),
+            ) {
+                Text(if (showPinnedOnly) "✓ Pinned" else "Pinned")
+            }
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = query,
@@ -86,32 +115,93 @@ fun MasterSearchSheetContent(
         )
         Spacer(Modifier.height(12.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(slips, key = { it.id }) { slip ->
-                Column(
+            items(displayedSlips, key = { it.id }) { slip ->
+                val isPinned = slip.id in pinnedSlipIds
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onSelectSlip(slip) }
                         .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = slip.relativeFilename,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    val preview = slip.content.lineSequence().firstOrNull().orEmpty().take(90)
-                    if (preview.isNotBlank()) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = preview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            text = if (isPinned) "✓ ${slip.relativeFilename}" else slip.relativeFilename,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
                         )
+                        val preview = slip.content.lineSequence().firstOrNull().orEmpty().take(90)
+                        if (preview.isNotBlank()) {
+                            Text(
+                                text = preview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    TextButton(onClick = { onTogglePinSlip(slip.id) }) {
+                        Text(if (isPinned) "Unpin" else "Pin")
                     }
                 }
                 HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+fun TagsIndexSheetContent(
+    tagsMarkdown: String,
+    statusMessage: String?,
+    onSaveTagsClick: () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Tags (Read-Only)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Button(
+                onClick = onSaveTagsClick,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.onBackground,
+                    contentColor = MaterialTheme.colorScheme.background,
+                ),
+            ) {
+                Text("Save")
+            }
+        }
+        if (!statusMessage.isNullOrBlank()) {
+            Text(
+                text = statusMessage,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        HorizontalDivider()
+        Text(
+            text = tagsMarkdown,
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scroll)
+                .padding(bottom = 24.dp),
+        )
     }
 }
 
@@ -197,7 +287,7 @@ private fun OfflinePrivacyPolicyContent() {
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Version: 0.5.0 • Effective Date: 2026-12-12 • Publisher: Tockslip Contributors • License: Apache-2.0",
+            text = "Version: 0.5.5 • Effective Date: 2026-12-20 • Publisher: Crispvane Labs • License: Apache-2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
