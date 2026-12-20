@@ -720,6 +720,52 @@ public final class VaultFolderController: @unchecked Sendable {
         session.markSnapshotRecorded(at: now)
     }
 
+    /// Outcome for a single Markdown note moved to another folder.
+    public struct MovedNoteOutcome: Equatable, Sendable {
+        public let sourceURL: URL
+        public let destinationURL: URL
+
+        public init(sourceURL: URL, destinationURL: URL) {
+            self.sourceURL = sourceURL
+            self.destinationURL = destinationURL
+        }
+    }
+
+    /// Moves one or more Markdown notes to `destinationDir` anywhere on the filesystem,
+    /// avoiding overwrites by appending `_1`, `_2`, … when a filename collision occurs.
+    @discardableResult
+    public func moveNotes(_ sourceURLs: [URL], toDestinationDirectory destinationDir: URL) throws -> [MovedNoteOutcome] {
+        let fm = FileManager.default
+        let stdDestDir = destinationDir.standardizedFileURL
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: stdDestDir.path, isDirectory: &isDir), isDir.boolValue else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+
+        var outcomes: [MovedNoteOutcome] = []
+        for rawSource in sourceURLs {
+            let sourceURL = rawSource.standardizedFileURL
+            guard fm.fileExists(atPath: sourceURL.path) else { continue }
+            if sourceURL.deletingLastPathComponent().standardizedFileURL == stdDestDir {
+                continue
+            }
+
+            let baseName = sourceURL.deletingPathExtension().lastPathComponent
+            let ext = sourceURL.pathExtension
+            var candidate = stdDestDir.appendingPathComponent(sourceURL.lastPathComponent)
+            var suffix = 1
+            while fm.fileExists(atPath: candidate.path) {
+                let nextName = ext.isEmpty ? "\(baseName)_\(suffix)" : "\(baseName)_\(suffix).\(ext)"
+                candidate = stdDestDir.appendingPathComponent(nextName)
+                suffix += 1
+            }
+
+            try fm.moveItem(at: sourceURL, to: candidate)
+            outcomes.append(MovedNoteOutcome(sourceURL: sourceURL, destinationURL: candidate.standardizedFileURL))
+        }
+        return outcomes
+    }
+
     private func listAllVaultMarkdownFilenames() -> [String] {
         listNotes().map(\.filename)
     }

@@ -86,4 +86,36 @@ final class PinnedNotesStoreTests: XCTestCase {
         store.unpinMany(relativePaths: ["note-a.md", "note-c.md"], inVaultRoot: vault)
         XCTAssertEqual(store.pinnedPaths(inVaultRoot: vault), ["note-b.md"])
     }
+
+    func testMovePinnedNotesToExternalFolderHandlesMultiSelectAndCollisions() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("tockslip-move-test-\(UUID().uuidString)", isDirectory: true)
+        let vaultDir = tempRoot.appendingPathComponent("Vault", isDirectory: true)
+        let destDir = tempRoot.appendingPathComponent("Archive", isDirectory: true)
+        try fm.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let note1 = vaultDir.appendingPathComponent("2026_20_Dec_11_00_00_AM_1_first.md")
+        let note2 = vaultDir.appendingPathComponent("2026_20_Dec_11_01_00_AM_2_second.md")
+        try "First pinned note".write(to: note1, atomically: true, encoding: .utf8)
+        try "Second pinned note".write(to: note2, atomically: true, encoding: .utf8)
+
+        // Pre-seed a colliding file in destination to verify collision-safe rename.
+        let existingCollision = destDir.appendingPathComponent(note1.lastPathComponent)
+        try "Pre-existing archive file".write(to: existingCollision, atomically: true, encoding: .utf8)
+
+        let controller = VaultFolderController(rootFolderURL: vaultDir)
+        let outcomes = try controller.moveNotes([note1, note2], toDestinationDirectory: destDir)
+        XCTAssertEqual(outcomes.count, 2)
+        XCTAssertFalse(fm.fileExists(atPath: note1.path))
+        XCTAssertFalse(fm.fileExists(atPath: note2.path))
+
+        // Original colliding file must stay intact; moved note1 gets `_1.md`.
+        XCTAssertEqual(try String(contentsOf: existingCollision, encoding: .utf8), "Pre-existing archive file")
+        XCTAssertTrue(outcomes[0].destinationURL.lastPathComponent.hasSuffix("_1.md"))
+        XCTAssertEqual(try String(contentsOf: outcomes[0].destinationURL, encoding: .utf8), "First pinned note")
+        XCTAssertEqual(outcomes[1].destinationURL.lastPathComponent, note2.lastPathComponent)
+        XCTAssertEqual(try String(contentsOf: outcomes[1].destinationURL, encoding: .utf8), "Second pinned note")
+    }
 }

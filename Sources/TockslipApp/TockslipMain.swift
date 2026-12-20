@@ -934,6 +934,16 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             menu.addItem(pinItem)
         }
 
+        if anyPinned || showingPinnedOnly {
+            let moveItem = NSMenuItem(
+                title: count > 1 ? "Move \(count) Notes…" : "Move…",
+                action: #selector(handleContextMovePinnedNotes(_:)),
+                keyEquivalent: ""
+            )
+            moveItem.target = self
+            menu.addItem(moveItem)
+        }
+
         if anyPinned {
             let unpinItem = NSMenuItem(
                 title: count > 1 ? "Unpin \(count) Notes" : "Unpin Note",
@@ -970,6 +980,82 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             return
         }
         showBanner("Select or save a note first to open it in a new window.", isError: false)
+    }
+
+    @objc private func handleContextMovePinnedNotes(_ sender: NSMenuItem) {
+        let targets = contextMenuTargetEntries
+        guard !targets.isEmpty else { return }
+
+        let panel = NSOpenPanel()
+        panel.title = targets.count > 1 ? "Move \(targets.count) Notes to Folder" : "Move Note to Folder"
+        panel.prompt = "Move Here"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = folderController.rootFolderURL
+
+        let handleMove: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .OK, let destinationDir = panel.url else { return }
+            let vaultRoot = self.folderController.rootFolderURL.standardizedFileURL
+            let activeURL = self.currentSession.fileURL?.standardizedFileURL
+            var activeWasMoved = false
+
+            for entry in targets {
+                let std = entry.url.standardizedFileURL
+                if std == activeURL {
+                    self.flushCurrentSession(freezeFilename: true)
+                    activeWasMoved = true
+                }
+                if let popout = self.popoutNoteWindows.removeValue(forKey: std) {
+                    popout.window.close()
+                }
+            }
+
+            do {
+                let outcomes = try self.folderController.moveNotes(
+                    targets.map(\.url),
+                    toDestinationDirectory: destinationDir
+                )
+                let movedBySource = Dictionary(uniqueKeysWithValues: outcomes.map { ($0.sourceURL.standardizedFileURL, $0.destinationURL.standardizedFileURL) })
+                let canonicalVaultPrefix = vaultRoot.resolvingSymlinksInPath().path + "/"
+
+                var pathsToUnpin: [String] = []
+                for entry in targets {
+                    guard let newURL = movedBySource[entry.url.standardizedFileURL] else { continue }
+                    let newPath = newURL.resolvingSymlinksInPath().path
+                    if newPath.hasPrefix(canonicalVaultPrefix) {
+                        let newRel = String(newPath.dropFirst(canonicalVaultPrefix.count))
+                        self.pinnedNotesStore.updatePath(from: entry.relativePath, to: newRel, inVaultRoot: vaultRoot)
+                    } else {
+                        pathsToUnpin.append(entry.relativePath)
+                    }
+                }
+                if !pathsToUnpin.isEmpty {
+                    self.pinnedNotesStore.unpinMany(relativePaths: pathsToUnpin, inVaultRoot: vaultRoot)
+                }
+
+                if activeWasMoved {
+                    self.startNewEmptySlipSession()
+                }
+                self.refreshNotesList(synchronous: true)
+                let movedCount = outcomes.count
+                if movedCount > 0 {
+                    let noun = movedCount == 1 ? "note" : "notes"
+                    self.showBanner("Moved \(movedCount) \(noun) to \(destinationDir.lastPathComponent).", isError: false)
+                } else {
+                    self.showBanner("Selected note(s) are already in \(destinationDir.lastPathComponent).", isError: false)
+                }
+            } catch {
+                self.showBanner("Unable to move note(s) to \(destinationDir.lastPathComponent): \(error.localizedDescription)", isError: true)
+            }
+        }
+
+        if let hostWindow = mainWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: handleMove)
+        } else {
+            handleMove(panel.runModal())
+        }
     }
 
     @objc private func handleContextOpenNotesInNewWindows(_ sender: NSMenuItem) {
