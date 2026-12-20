@@ -30,6 +30,7 @@ public enum TockslipShortcutAction: String, CaseIterable, Codable, Sendable {
     case shortcutKeysGuide
     case shortcutKeysSettings
     case switchLightDarkModes
+    case toggleLaunchAtLogin
     case toggleLineNumbers
     case toggleNotesSidebar
     case toggleWordAndCharacterCountStatusBar
@@ -62,6 +63,7 @@ public enum TockslipShortcutAction: String, CaseIterable, Codable, Sendable {
         case .shortcutKeysGuide: return "Shortcut Keys"
         case .shortcutKeysSettings: return "Shortcut Keys Settings"
         case .switchLightDarkModes: return "Switch Light/Dark modes"
+        case .toggleLaunchAtLogin: return "Launch At Login"
         case .toggleLineNumbers: return "Line Numbers"
         case .toggleNotesSidebar: return "Toggle Notes Sidebar"
         case .toggleWordAndCharacterCountStatusBar: return "Word & Character Count Status Bar"
@@ -83,7 +85,7 @@ public enum TockslipShortcutAction: String, CaseIterable, Codable, Sendable {
             return "File"
         case .featuresAndUsageGuide, .searchOperatorsReference, .shortcutKeysGuide:
             return "Help"
-        case .shortcutKeysSettings, .switchLightDarkModes, .toggleLineNumbers, .toggleWordAndCharacterCountStatusBar:
+        case .shortcutKeysSettings, .switchLightDarkModes, .toggleLaunchAtLogin, .toggleLineNumbers, .toggleWordAndCharacterCountStatusBar:
             return "Settings"
         case .actualFontSize, .resetSidebarWidth, .toggleNotesSidebar, .zoomInFont, .zoomOutFont:
             return "View"

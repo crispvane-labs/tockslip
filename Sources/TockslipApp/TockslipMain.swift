@@ -31,13 +31,16 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
     private static let toggleSidebarToolbarItemIdentifier = NSToolbarItem.Identifier("TockslipToggleSidebar")
     private var darkModeMenuItem: NSMenuItem?
+    private var launchAtLoginMenuItem: NSMenuItem?
     private var lineNumbersMenuItem: NSMenuItem?
     private var wordCharStatusBarMenuItem: NSMenuItem?
+    private var settingsMenuRef: NSMenu?
     private var toggleSidebarMenuItem: NSMenuItem?
     private var toggleSidebarToolbarItem: NSToolbarItem?
     private let sidebarStateStore = SidebarStateStore()
     private let statusBarPreferenceStore = StatusBarPreferenceStore()
     private let lineNumberPreferenceStore = LineNumberPreferenceStore()
+    private let launchAtLoginController = LaunchAtLoginController()
     private var editorScrollView: NSScrollView!
     private var editorLineNumberRulerView: LineNumberRulerView!
     private var sidebarStatusBarContainer: NSView!
@@ -616,6 +619,16 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
 
         // Settings Menu (Top-level on same menu bar row as Help)
         let settingsMenu = NSMenu(title: "Settings")
+        settingsMenu.delegate = self
+        settingsMenuRef = settingsMenu
+        let launchAtLoginItem = registerMenuItem(
+            for: .toggleLaunchAtLogin,
+            title: "Launch At Login",
+            action: #selector(handleToggleLaunchAtLogin(_:))
+        )
+        launchAtLoginItem.state = launchAtLoginController.isEnabled ? .on : .off
+        launchAtLoginMenuItem = launchAtLoginItem
+        settingsMenu.addItem(launchAtLoginItem)
         let switchLightDarkItem = registerMenuItem(
             for: .switchLightDarkModes,
             title: "Switch Light/Dark modes",
@@ -1055,6 +1068,29 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         darkModeMenuItem?.state = nextDark ? .on : .off
         refreshMonochromeChrome(isDark: nextDark)
         editorTextView.applyTwoPrimitiveStyling()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === settingsMenuRef {
+            syncLaunchAtLoginMenuState()
+        }
+    }
+
+    @objc private func handleToggleLaunchAtLogin(_ sender: Any?) {
+        let result = launchAtLoginController.toggle()
+        syncLaunchAtLoginMenuState()
+        switch result {
+        case .enabled, .disabled:
+            hideBanner()
+        case .requiresApproval:
+            showBanner("Launch At Login requires approval in macOS System Settings → General → Login Items.", isError: false)
+        case .failed(let message):
+            showBanner("Unable to update Launch At Login: \(message)", isError: true)
+        }
+    }
+
+    private func syncLaunchAtLoginMenuState() {
+        launchAtLoginMenuItem?.state = launchAtLoginController.isEnabled ? .on : .off
     }
 
     @objc private func handleToggleLineNumbers(_ sender: Any?) {
