@@ -740,11 +740,19 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     @objc private func handleTogglePinnedView(_ sender: Any?) {
         showingPinnedOnly.toggle()
         pinnedButton?.setTickActive(showingPinnedOnly)
+        if showingPinnedOnly {
+            tagsButton?.setTickActive(false)
+        }
         refreshNotesList(synchronous: true)
     }
 
     @objc private func handleOpenTagsWindow(_ sender: Any?) {
-        tagsButton?.flashClickedTick()
+        if showingPinnedOnly {
+            showingPinnedOnly = false
+            pinnedButton?.setTickActive(false)
+            refreshNotesList(synchronous: true)
+        }
+        tagsButton?.setTickActive(true)
         let hashtags = VaultTagsIndex.collectAlphabeticalHashtags(in: folderController)
         let content = VaultTagsIndex.formattedReadOnlyTagsText(hashtags: hashtags)
 
@@ -766,6 +774,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             defer: false
         )
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.contentMinSize = NSSize(width: 340, height: 300)
         win.backgroundColor = TockslipMonochromePalette.background
         win.center()
@@ -1853,8 +1862,12 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let win = notification.object as? NSWindow, win === shortcutSettingsWindow {
-            stopShortcutRecording()
+        if let win = notification.object as? NSWindow {
+            if win === shortcutSettingsWindow {
+                stopShortcutRecording()
+            } else if win === tagsWindow {
+                tagsButton?.setTickActive(false)
+            }
         }
     }
 

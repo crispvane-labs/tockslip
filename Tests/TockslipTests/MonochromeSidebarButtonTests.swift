@@ -66,4 +66,26 @@ final class MonochromeSidebarButtonTests: XCTestCase {
         foldersButton.setTickActive(false)
         XCTAssertEqual(foldersButton.displayedTitle, "Folders")
     }
+
+    @MainActor
+    func testSwitchingActiveTickBetweenPinnedAndTagsButtons() {
+        let pinnedButton = TockslipMonochromeButton(title: "Pinned", target: nil, action: nil)
+        let tagsButton = TockslipMonochromeButton(title: "Tags", target: nil, action: nil)
+
+        // Activate Pinned -> ✓ Pinned, Tags unticked
+        pinnedButton.setTickActive(true)
+        tagsButton.setTickActive(false)
+        XCTAssertEqual(pinnedButton.displayedTitle, "✓ Pinned")
+        XCTAssertEqual(tagsButton.displayedTitle, "Tags")
+
+        // Click Tags -> Pinned unticked, ✓ Tags stays active while Tags window is open
+        pinnedButton.setTickActive(false)
+        tagsButton.setTickActive(true)
+        XCTAssertEqual(pinnedButton.displayedTitle, "Pinned")
+        XCTAssertEqual(tagsButton.displayedTitle, "✓ Tags")
+
+        // Close Tags window -> Tags unticked cleanly
+        tagsButton.setTickActive(false)
+        XCTAssertEqual(tagsButton.displayedTitle, "Tags")
+    }
 }
