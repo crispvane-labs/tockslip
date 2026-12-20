@@ -31,11 +31,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
     private static let toggleSidebarToolbarItemIdentifier = NSToolbarItem.Identifier("TockslipToggleSidebar")
     private var darkModeMenuItem: NSMenuItem?
+    private var lineNumbersMenuItem: NSMenuItem?
     private var wordCharStatusBarMenuItem: NSMenuItem?
     private var toggleSidebarMenuItem: NSMenuItem?
     private var toggleSidebarToolbarItem: NSToolbarItem?
     private let sidebarStateStore = SidebarStateStore()
     private let statusBarPreferenceStore = StatusBarPreferenceStore()
+    private let lineNumberPreferenceStore = LineNumberPreferenceStore()
+    private var editorScrollView: NSScrollView!
+    private var editorLineNumberRulerView: LineNumberRulerView!
     private var sidebarStatusBarContainer: NSView!
     private var sidebarStatusBarDivider: NSView!
     private var sidebarStatusBarLabel: NSTextField!
@@ -427,6 +431,11 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editorScroll.backgroundColor = TockslipMonochromePalette.background
         editorScroll.translatesAutoresizingMaskIntoConstraints = false
         editorTextView.configureForScrollView(editorScroll)
+        editorScrollView = editorScroll
+        editorLineNumberRulerView = LineNumberRulerView(scrollView: editorScroll, textView: editorTextView)
+        editorScroll.verticalRulerView = editorLineNumberRulerView
+        editorScroll.hasVerticalRuler = true
+        applyLineNumbersVisibility()
 
         editorContainer.addSubview(conflictBannerLabel)
         editorContainer.addSubview(editorScroll)
@@ -620,6 +629,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             title: "Shortcut Keys…",
             action: #selector(handleOpenShortcutKeysSettings(_:))
         ))
+        let lineNumbersItem = registerMenuItem(
+            for: .toggleLineNumbers,
+            title: "Line Numbers",
+            action: #selector(handleToggleLineNumbers(_:))
+        )
+        lineNumbersItem.state = lineNumberPreferenceStore.isLineNumbersVisible ? .on : .off
+        lineNumbersMenuItem = lineNumbersItem
+        settingsMenu.addItem(lineNumbersItem)
         let statusBarItem = registerMenuItem(
             for: .toggleWordAndCharacterCountStatusBar,
             title: "Word & Character Count Status Bar",
@@ -999,14 +1016,17 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
 
     @objc private func handleZoomInFont(_ sender: Any?) {
         editorTextView.zoomInFont()
+        editorLineNumberRulerView?.refreshLineNumbers()
     }
 
     @objc private func handleZoomOutFont(_ sender: Any?) {
         editorTextView.zoomOutFont()
+        editorLineNumberRulerView?.refreshLineNumbers()
     }
 
     @objc private func handleResetFontZoom(_ sender: Any?) {
         editorTextView.resetFontZoom()
+        editorLineNumberRulerView?.refreshLineNumbers()
     }
 
     private func isEffectiveDarkAppearance() -> Bool {
@@ -1037,6 +1057,20 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editorTextView.applyTwoPrimitiveStyling()
     }
 
+    @objc private func handleToggleLineNumbers(_ sender: Any?) {
+        lineNumberPreferenceStore.isLineNumbersVisible.toggle()
+        applyLineNumbersVisibility()
+    }
+
+    private func applyLineNumbersVisibility() {
+        let visible = lineNumberPreferenceStore.isLineNumbersVisible
+        lineNumbersMenuItem?.state = visible ? .on : .off
+        editorScrollView?.rulersVisible = visible
+        if visible {
+            editorLineNumberRulerView?.refreshLineNumbers()
+        }
+    }
+
     @objc private func handleToggleWordCharStatusBar(_ sender: Any?) {
         statusBarPreferenceStore.isStatusBarVisible.toggle()
         applyStatusBarVisibility()
@@ -1054,6 +1088,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     }
 
     private func updateLiveWordAndCharacterCount() {
+        editorLineNumberRulerView?.refreshLineNumbers()
         guard let label = sidebarStatusBarLabel else { return }
         let text = editorTextView?.string ?? ""
         label.stringValue = NoteStatsCounter.formattedStatusText(for: text)
@@ -1075,6 +1110,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         sidebarStatusBarContainer?.layer?.backgroundColor = bgCG
         sidebarStatusBarDivider?.layer?.backgroundColor = outlineCG
         sidebarStatusBarLabel?.textColor = isDark ? .white : .black
+        editorLineNumberRulerView?.applyMonochromeStyle(isDark: isDark)
         createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
         foldersButton?.applyMonochromeStyle(isDark: isDark)
         pinnedButton?.applyMonochromeStyle(isDark: isDark)
