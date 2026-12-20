@@ -32,6 +32,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
     private static let toggleSidebarToolbarItemIdentifier = NSToolbarItem.Identifier("TockslipToggleSidebar")
     private var darkModeMenuItem: NSMenuItem?
+    private var hideMarkdownSyntaxMenuItem: NSMenuItem?
     private var launchAtLoginMenuItem: NSMenuItem?
     private var lineNumbersMenuItem: NSMenuItem?
     private var wordCharStatusBarMenuItem: NSMenuItem?
@@ -42,6 +43,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private let statusBarPreferenceStore = StatusBarPreferenceStore()
     private let lineNumberPreferenceStore = LineNumberPreferenceStore()
     private let launchAtLoginController = LaunchAtLoginController()
+    private let markdownSyntaxPreferenceStore = MarkdownSyntaxPreferenceStore()
     private var editorScrollView: NSScrollView!
     private var editorLineNumberRulerView: LineNumberRulerView!
     private var findReplaceBar: NSView!
@@ -436,6 +438,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
 
         editorTextView = InertPlainTextView()
         editorTextView.delegate = self
+        editorTextView.hideMarkdownSyntax = markdownSyntaxPreferenceStore.isMarkdownSyntaxHidden
         editorTextView.isVerticallyResizable = true
         editorTextView.isHorizontallyResizable = false
         editorTextView.autoresizingMask = [.width]
@@ -773,6 +776,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         let settingsMenu = NSMenu(title: "Settings")
         settingsMenu.delegate = self
         settingsMenuRef = settingsMenu
+        let hideMarkdownSyntaxItem = registerMenuItem(
+            for: .toggleHideMarkdownSyntax,
+            title: "Hide Markdown Syntax",
+            action: #selector(handleToggleHideMarkdownSyntax(_:))
+        )
+        hideMarkdownSyntaxItem.state = markdownSyntaxPreferenceStore.isMarkdownSyntaxHidden ? .on : .off
+        hideMarkdownSyntaxMenuItem = hideMarkdownSyntaxItem
+        settingsMenu.addItem(hideMarkdownSyntaxItem)
         let launchAtLoginItem = registerMenuItem(
             for: .toggleLaunchAtLogin,
             title: "Launch At Login",
@@ -1424,6 +1435,23 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         if menu === settingsMenuRef {
             syncLaunchAtLoginMenuState()
         }
+    }
+
+    @objc private func handleToggleHideMarkdownSyntax(_ sender: Any?) {
+        markdownSyntaxPreferenceStore.isMarkdownSyntaxHidden.toggle()
+        applyMarkdownSyntaxVisibility()
+    }
+
+    private func applyMarkdownSyntaxVisibility() {
+        let hidden = markdownSyntaxPreferenceStore.isMarkdownSyntaxHidden
+        hideMarkdownSyntaxMenuItem?.state = hidden ? .on : .off
+        if let editor = editorTextView {
+            let sel = editor.selectedRange()
+            editor.hideMarkdownSyntax = hidden
+            editor.applyTwoPrimitiveStyling()
+            editor.setSelectedRange(sel)
+        }
+        editorLineNumberRulerView?.refreshLineNumbers()
     }
 
     @objc private func handleToggleLaunchAtLogin(_ sender: Any?) {

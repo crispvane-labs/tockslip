@@ -34,6 +34,7 @@ public final class InertPlainTextView: NSTextView {
     public static let zoomStepPoints: CGFloat = 1.5
 
     public private(set) var currentBodyFontSize: CGFloat = InertPlainTextView.defaultBodyFontSize
+    public var hideMarkdownSyntax: Bool = false
     public var onEscapeFocusExit: (() -> Void)?
 
     public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
@@ -334,6 +335,7 @@ public final class InertPlainTextView: NSTextView {
         storage.beginEditing()
         storage.removeAttribute(.link, range: fullRange)
         storage.removeAttribute(.underlineStyle, range: fullRange)
+        storage.removeAttribute(.strikethroughStyle, range: fullRange)
         storage.removeAttribute(.attachment, range: fullRange)
         storage.setAttributes(
             [
@@ -354,6 +356,13 @@ public final class InertPlainTextView: NSTextView {
                     range: header.nsRange
                 )
             }
+        }
+        if hideMarkdownSyntax {
+            MarkdownSyntaxHider.applyHiddenSyntaxAttributes(
+                to: storage,
+                fullText: fullText,
+                baseBodyFont: bodyFont
+            )
         }
         storage.endEditing()
 
