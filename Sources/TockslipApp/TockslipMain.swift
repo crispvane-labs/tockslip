@@ -31,9 +31,16 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private static let mainToolbarIdentifier = NSToolbar.Identifier("TockslipMainToolbar")
     private static let toggleSidebarToolbarItemIdentifier = NSToolbarItem.Identifier("TockslipToggleSidebar")
     private var darkModeMenuItem: NSMenuItem?
+    private var wordCharStatusBarMenuItem: NSMenuItem?
     private var toggleSidebarMenuItem: NSMenuItem?
     private var toggleSidebarToolbarItem: NSToolbarItem?
     private let sidebarStateStore = SidebarStateStore()
+    private let statusBarPreferenceStore = StatusBarPreferenceStore()
+    private var sidebarStatusBarContainer: NSView!
+    private var sidebarStatusBarDivider: NSView!
+    private var sidebarStatusBarLabel: NSTextField!
+    private var tableScrollBottomToStatusBarConstraint: NSLayoutConstraint!
+    private var tableScrollBottomToSidebarConstraint: NSLayoutConstraint!
 
     private var mainWindow: NSWindow!
     private var mainSplitView: TockslipResizableSplitView!
@@ -150,6 +157,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
                 let clampedLoc = min(savedRange.location, (updatedText as NSString).length)
                 editorTextView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
                 isProgrammaticBufferLoad = false
+                updateLiveWordAndCharacterCount()
             case .dirtyRequiresConflictFork:
                 persistActiveBuffer(allowAutoSlug: false)
             }
@@ -304,12 +312,37 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         tableScroll.backgroundColor = TockslipMonochromePalette.background
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
 
+        sidebarStatusBarContainer = NSView()
+        sidebarStatusBarContainer.wantsLayer = true
+        sidebarStatusBarContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        sidebarStatusBarDivider = NSView()
+        sidebarStatusBarDivider.wantsLayer = true
+        sidebarStatusBarDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        sidebarStatusBarLabel = NSTextField(labelWithString: NoteStatsCounter.formattedStatusText(for: ""))
+        sidebarStatusBarLabel.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        sidebarStatusBarLabel.textColor = TockslipMonochromePalette.foreground
+        sidebarStatusBarLabel.alignment = .left
+        sidebarStatusBarLabel.lineBreakMode = .byTruncatingTail
+        sidebarStatusBarLabel.translatesAutoresizingMaskIntoConstraints = false
+        sidebarStatusBarLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        sidebarStatusBarLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        sidebarStatusBarLabel.setAccessibilityLabel("Word and Character Count")
+
+        sidebarStatusBarContainer.addSubview(sidebarStatusBarDivider)
+        sidebarStatusBarContainer.addSubview(sidebarStatusBarLabel)
+
         sidebarContainer.addSubview(createNewNoteButton)
         sidebarContainer.addSubview(masterSearchField)
         sidebarContainer.addSubview(foldersButton)
         sidebarContainer.addSubview(pinnedButton)
         sidebarContainer.addSubview(tagsButton)
         sidebarContainer.addSubview(tableScroll)
+        sidebarContainer.addSubview(sidebarStatusBarContainer)
+
+        tableScrollBottomToStatusBarConstraint = tableScroll.bottomAnchor.constraint(equalTo: sidebarStatusBarContainer.topAnchor)
+        tableScrollBottomToSidebarConstraint = tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
 
         // Leave 6 pt trailing clearance before the right ledge so the vertical scrollbar
         // never intercepts hover or click-drag events on the 12 pt split-view divider handle.
@@ -342,8 +375,22 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             tableScroll.topAnchor.constraint(equalTo: tagsButton.bottomAnchor, constant: 10),
             tableScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             tableScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -6),
-            tableScroll.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
+
+            sidebarStatusBarContainer.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            sidebarStatusBarContainer.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            sidebarStatusBarContainer.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor),
+            sidebarStatusBarContainer.heightAnchor.constraint(equalToConstant: 26),
+
+            sidebarStatusBarDivider.topAnchor.constraint(equalTo: sidebarStatusBarContainer.topAnchor),
+            sidebarStatusBarDivider.leadingAnchor.constraint(equalTo: sidebarStatusBarContainer.leadingAnchor),
+            sidebarStatusBarDivider.trailingAnchor.constraint(equalTo: sidebarStatusBarContainer.trailingAnchor),
+            sidebarStatusBarDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            sidebarStatusBarLabel.leadingAnchor.constraint(equalTo: sidebarStatusBarContainer.leadingAnchor, constant: 12),
+            sidebarStatusBarLabel.trailingAnchor.constraint(equalTo: sidebarStatusBarContainer.trailingAnchor, constant: -12),
+            sidebarStatusBarLabel.centerYAnchor.constraint(equalTo: sidebarStatusBarContainer.centerYAnchor)
         ])
+        applyStatusBarVisibility()
 
         let editorContainer = NSView(frame: NSRect(x: 0, y: 0, width: 739, height: 680))
         editorContainer.wantsLayer = true
@@ -573,6 +620,14 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             title: "Shortcut Keys…",
             action: #selector(handleOpenShortcutKeysSettings(_:))
         ))
+        let statusBarItem = registerMenuItem(
+            for: .toggleWordAndCharacterCountStatusBar,
+            title: "Word & Character Count Status Bar",
+            action: #selector(handleToggleWordCharStatusBar(_:))
+        )
+        statusBarItem.state = statusBarPreferenceStore.isStatusBarVisible ? .on : .off
+        wordCharStatusBarMenuItem = statusBarItem
+        settingsMenu.addItem(statusBarItem)
 
         // View Menu (WCAG 2.2 AA SF Mono Font Zoom + Sidebar Toggle & Reset)
         let viewMenu = NSMenu(title: "View")
@@ -875,6 +930,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
                         self.editorTextView.string = updatedText
                         self.editorTextView.applyTwoPrimitiveStyling()
                         self.isProgrammaticBufferLoad = false
+                        self.updateLiveWordAndCharacterCount()
                     }
                     self.refreshNotesList(synchronous: false, preserveEditorCaret: true)
                 },
@@ -981,6 +1037,28 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editorTextView.applyTwoPrimitiveStyling()
     }
 
+    @objc private func handleToggleWordCharStatusBar(_ sender: Any?) {
+        statusBarPreferenceStore.isStatusBarVisible.toggle()
+        applyStatusBarVisibility()
+    }
+
+    private func applyStatusBarVisibility() {
+        let visible = statusBarPreferenceStore.isStatusBarVisible
+        wordCharStatusBarMenuItem?.state = visible ? .on : .off
+        sidebarStatusBarContainer?.isHidden = !visible
+        tableScrollBottomToStatusBarConstraint?.isActive = visible
+        tableScrollBottomToSidebarConstraint?.isActive = !visible
+        if visible {
+            updateLiveWordAndCharacterCount()
+        }
+    }
+
+    private func updateLiveWordAndCharacterCount() {
+        guard let label = sidebarStatusBarLabel else { return }
+        let text = editorTextView?.string ?? ""
+        label.stringValue = NoteStatsCounter.formattedStatusText(for: text)
+    }
+
     private func refreshMonochromeChrome(isDark: Bool) {
         let bgCG: CGColor = isDark ? NSColor.black.cgColor : NSColor.white.cgColor
         let outlineCG: CGColor = isDark ? NSColor.white.cgColor : NSColor.black.cgColor
@@ -994,6 +1072,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         masterSearchField?.layer?.backgroundColor = bgCG
         masterSearchField?.layer?.borderColor = outlineCG
         masterSearchField?.layer?.borderWidth = 1
+        sidebarStatusBarContainer?.layer?.backgroundColor = bgCG
+        sidebarStatusBarDivider?.layer?.backgroundColor = outlineCG
+        sidebarStatusBarLabel?.textColor = isDark ? .white : .black
         createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
         foldersButton?.applyMonochromeStyle(isDark: isDark)
         pinnedButton?.applyMonochromeStyle(isDark: isDark)
@@ -1015,6 +1096,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editorTextView.string = ""
         editorTextView.applyTwoPrimitiveStyling()
         isProgrammaticBufferLoad = false
+        updateLiveWordAndCharacterCount()
         isProgrammaticTableSelection = true
         notesTableView.deselectAll(nil)
         isProgrammaticTableSelection = false
@@ -1216,6 +1298,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             editorTextView.string = readRes.text
             editorTextView.applyTwoPrimitiveStyling()
             isProgrammaticBufferLoad = false
+            updateLiveWordAndCharacterCount()
             editorTextView.focusBodyCaretAtStart(in: mainWindow)
         } catch {
             showBanner("NOT RESTORED — Unable to restore snapshot into the notes folder.", isError: true)
@@ -1557,6 +1640,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         let sel = editorTextView.selectedRange()
         editorTextView.applyTwoPrimitiveStyling()
         editorTextView.setSelectedRange(sel)
+        updateLiveWordAndCharacterCount()
 
         scheduleDebouncedSaveAndSlug()
     }
@@ -1597,6 +1681,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
                 let clampedLoc = min(savedRange.location, (updatedText as NSString).length)
                 editorTextView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
                 isProgrammaticBufferLoad = false
+                updateLiveWordAndCharacterCount()
                 refreshNotesListPreservingEditorCaret()
             case .skippedExternalDeletion:
                 showBanner("Current slip was removed externally from the notes folder.", isError: false)
@@ -1911,6 +1996,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             editorTextView.string = readRes.text
             editorTextView.applyTwoPrimitiveStyling()
             isProgrammaticBufferLoad = false
+            updateLiveWordAndCharacterCount()
         } catch {
             showBanner("Unable to read selected slip from the notes folder.", isError: true)
         }
