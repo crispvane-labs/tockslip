@@ -64,7 +64,7 @@ final class WatcherAndAccessibilityTests: XCTestCase {
         XCTAssertTrue(watcher.start())
         defer { watcher.stop() }
 
-        for revision in ["pixel test 9 Logan", "pixel test 9 Logan v2", "pixel test 9"] {
+        for revision in ["pixel test 9 cloud", "pixel test 9 cloud v2", "pixel test 9"] {
             let exp = expectation(description: "Watcher fires for atomic revision \(revision)")
             exp.assertForOverFulfill = false
             box.set(exp)

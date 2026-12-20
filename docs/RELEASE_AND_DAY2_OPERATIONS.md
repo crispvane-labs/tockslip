@@ -57,7 +57,7 @@ Expected entitlement keys (`3` total, `0` network keys):
 | **Minimum Deployment Target** | macOS 14.0 Sonoma (`LSMinimumSystemVersion = 14.0`) |
 | **Architectures** | Universal Mach-O (`arm64` Apple Silicon + `x86_64` Intel) |
 | **Export Compliance (`ITSAppUsesNonExemptEncryption`)** | `false` (100% unencrypted UTF-8 CommonMark `.md` files; zero custom or non-exempt cryptography; SHA-256 used solely for local pre-write file-change collision detection) |
-| **Apple Privacy Manifest (`PrivacyInfo.xcprivacy`)** | `NSPrivacyTracking = false`, `NSPrivacyTrackingDomains = []`, `NSPrivacyCollectedDataTypes = []`, Required-Reason File Timestamp API `NSPrivacyAccessedAPICategoryFileTimestamp` -> `C617.1` |
+| **Apple Privacy Manifest (`PrivacyInfo.xcprivacy`)** | `NSPrivacyTracking = false`, `NSPrivacyTrackingDomains = []`, `NSPrivacyCollectedDataTypes = []`, Required-Reason File Timestamp API `NSPrivacyAccessedAPICategoryFileTimestamp` -> `C617.1` + `3B52.1`, Required-Reason UserDefaults API `NSPrivacyAccessedAPICategoryUserDefaults` -> `CA92.1` |
 | **App Store Age Rating (2026 Global Matrix)** | `4+` (Zero user-generated social feed, zero unrestricted web browser/WebView, zero clickable links, zero in-app purchases, zero third-party SDKs) |
 | **App Privacy Nutrition Label** | **Data Not Collected** (Zero data leaves the device; kernel-enforced zero network entitlements) |
 | **Australian Privacy Act 1988 (10 Dec 2026 APP 1.7–1.9)** | Zero personal data collection and zero Automated Decision-Making (ADM) systems |

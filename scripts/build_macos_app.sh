@@ -12,6 +12,18 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRATCH_ROOT="${TOCKSLIP_BUILD_SCRATCH:-/tmp/tockslip-build}"
 APP_OUT_DIR="${1:-$REPO_ROOT/dist/Tockslip.app}"
 
+# The scratch root is wiped and re-created below (`rm -rf "$STAGE_SRC"`), and its default lives in
+# a world-writable directory. Refuse to follow a symlink or to reuse a directory owned by another
+# user, so a pre-planted path can never redirect the wipe or the build inputs.
+if [[ -L "$SCRATCH_ROOT" ]]; then
+    echo "ERROR: build scratch path is a symbolic link; refusing to use it: $SCRATCH_ROOT" >&2
+    exit 1
+fi
+if [[ -e "$SCRATCH_ROOT" && ! -O "$SCRATCH_ROOT" ]]; then
+    echo "ERROR: build scratch path is owned by another user; refusing to use it: $SCRATCH_ROOT" >&2
+    exit 1
+fi
+
 mkdir -p "$SCRATCH_ROOT/clang-cache" "$SCRATCH_ROOT/module-cache" "$SCRATCH_ROOT/swiftpm-config" "$SCRATCH_ROOT/swiftpm-security"
 export CLANG_MODULE_CACHE_PATH="$SCRATCH_ROOT/clang-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$SCRATCH_ROOT/module-cache"
@@ -115,6 +127,18 @@ chmod +x "$APP_OUT_DIR/Contents/MacOS/Tockslip"
 cp "$STAGE_SRC/macos/Info.plist" "$APP_OUT_DIR/Contents/Info.plist"
 cp "$STAGE_SRC/macos/PrivacyInfo.xcprivacy" "$APP_OUT_DIR/Contents/Resources/PrivacyInfo.xcprivacy"
 cp "$ICON_OUT" "$APP_OUT_DIR/Contents/Resources/AppIcon.icns"
+
+# Optional release stamping: TOCKSLIP_VERSION=1.2.3 overrides the marketing version and
+# TOCKSLIP_BUILD_NUMBER the build number in the bundled Info.plist (before signing, so the
+# signature covers the stamped values). Without them the checked-in Info.plist values ship.
+if [[ -n "${TOCKSLIP_VERSION:-}" ]]; then
+    if [[ ! "$TOCKSLIP_VERSION" =~ '^[0-9]+(\.[0-9]+){0,2}$' ]]; then
+        echo "ERROR: TOCKSLIP_VERSION must be up to three dot-separated integers (got '$TOCKSLIP_VERSION')." >&2
+        exit 1
+    fi
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $TOCKSLIP_VERSION" "$APP_OUT_DIR/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOCKSLIP_BUILD_NUMBER:-$TOCKSLIP_VERSION}" "$APP_OUT_DIR/Contents/Info.plist"
+fi
 
 SIGN_IDENTITY="${TOCKSLIP_CODESIGN_IDENTITY:--}"
 echo "==> Signing bundle with Hardened Runtime (--options runtime) and zero-network App.entitlements..."

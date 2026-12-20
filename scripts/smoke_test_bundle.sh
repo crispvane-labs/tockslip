@@ -39,12 +39,36 @@ if [[ "${TOCKSLIP_SINGLE_ARCH:-0}" != "1" ]]; then
 fi
 
 echo "==> [4/7] Verifying kernel air-gapped zero-network App Sandbox entitlements..."
-ENT_XML="$(/usr/bin/codesign -d --entitlements :- "$APP_BUNDLE" 2>/dev/null)"
-echo "$ENT_XML" | /usr/bin/grep -q "com.apple.security.app-sandbox"
-if echo "$ENT_XML" | /usr/bin/grep -q "com.apple.security.network"; then
-    echo "FAIL: Network entitlement present in $APP_BUNDLE!" >&2
-    exit 1
-fi
+# The signed entitlements must be EXACTLY the minimal allowlist below, each set to true. Checking
+# only for the sandbox key's name (not its value) or only for "network" keys would let a build
+# with the sandbox switched off, or with get-task-allow / disable-library-validation /
+# temporary-exception / device / personal-information entitlements, pass as "air-gapped".
+ENT_TMP="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/tockslip-smoke.XXXXXX")"
+trap 'rm -rf "$ENT_TMP"' EXIT
+ENT_PLIST="$ENT_TMP/entitlements.plist"
+/usr/bin/codesign -d --entitlements - --xml "$APP_BUNDLE" > "$ENT_PLIST" 2>/dev/null
+/usr/bin/plutil -lint "$ENT_PLIST" >/dev/null
+ALLOWED_ENTITLEMENTS=(
+    "com.apple.security.app-sandbox"
+    "com.apple.security.files.bookmarks.app-scope"
+    "com.apple.security.files.user-selected.read-write"
+)
+ENT_KEYS=("${(@f)$(/usr/bin/plutil -convert xml1 -o - "$ENT_PLIST" | /usr/bin/sed -n 's:.*<key>\(.*\)</key>.*:\1:p' | /usr/bin/sort -u)}")
+for ent_key in "${ENT_KEYS[@]}"; do
+    [[ -z "$ent_key" ]] && continue
+    if (( ! ${ALLOWED_ENTITLEMENTS[(Ie)$ent_key]} )); then
+        echo "FAIL: Unexpected entitlement in $APP_BUNDLE: $ent_key" >&2
+        exit 1
+    fi
+done
+for ent_key in "${ALLOWED_ENTITLEMENTS[@]}"; do
+    ent_val="$(/usr/libexec/PlistBuddy -c "Print :$ent_key" "$ENT_PLIST" 2>/dev/null || true)"
+    if [[ "$ent_val" != "true" ]]; then
+        echo "FAIL: Required entitlement $ent_key is not enabled (value: '${ent_val:-missing}')." >&2
+        exit 1
+    fi
+done
+echo "    Entitlements: exactly ${#ALLOWED_ENTITLEMENTS[@]} allowlisted keys, all true; no network or exception entitlements."
 
 echo "==> [5/7] Verifying Info.plist & PrivacyInfo.xcprivacy keys..."
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$INFO_PLIST")"
@@ -55,13 +79,35 @@ TRACKING_FLAG="$(/usr/libexec/PlistBuddy -c "Print :NSPrivacyTracking" "$PRIVACY
 [[ "$NON_EXEMPT_ENC" == "false" ]]
 [[ "$TRACKING_FLAG" == "false" ]]
 
+# The bundled version must be a real release version and match the checked-in Info.plist (or the
+# explicit TOCKSLIP_VERSION stamp), so a stale placeholder version can never ship unnoticed.
+BUNDLE_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST")"
+EXPECTED_VERSION="${TOCKSLIP_VERSION:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$REPO_ROOT/macos/Info.plist")}"
+if [[ ! "$BUNDLE_VERSION" =~ '^[0-9]+(\.[0-9]+){0,2}$' || "$BUNDLE_VERSION" != "$EXPECTED_VERSION" ]]; then
+    echo "FAIL: Bundle version '$BUNDLE_VERSION' does not match expected '$EXPECTED_VERSION'." >&2
+    exit 1
+fi
+echo "    Bundle version: $BUNDLE_VERSION"
+
 echo "==> [6/7] Verifying Zero-PII Mach-O binary symbol hygiene (SIGPIPE-safe)..."
+# Scan every file in the bundle (not just the main executable), in both ASCII and UTF-16, for
+# home-directory paths on any OS and for the building account's own login name.
 HOME_TOKEN="/""Users/"
-STRINGS_TMP="$(/usr/bin/mktemp "/tmp/tockslip-strings.XXXXXX")"
-trap 'rm -f "$STRINGS_TMP"' EXIT
-/usr/bin/strings "$BIN_PATH" > "$STRINGS_TMP"
-if /usr/bin/grep -q "$HOME_TOKEN" "$STRINGS_TMP"; then
-    echo "FAIL: Local user-home path leaked in $BIN_PATH!" >&2
+LINUX_HOME_TOKEN="/""home/"
+BUILD_USER="$(/usr/bin/id -un)"
+STRINGS_TMP="$ENT_TMP/strings.txt"
+: > "$STRINGS_TMP"
+while IFS= read -r -d '' bundle_file; do
+    /usr/bin/strings -a "$bundle_file" >> "$STRINGS_TMP" 2>/dev/null || true
+    /usr/bin/strings -a -e l "$bundle_file" >> "$STRINGS_TMP" 2>/dev/null || true
+done < <(/usr/bin/find "$APP_BUNDLE" -type f -print0)
+if /usr/bin/grep -q -e "$HOME_TOKEN" -e "$LINUX_HOME_TOKEN" "$STRINGS_TMP"; then
+    echo "FAIL: Local user-home path leaked inside $APP_BUNDLE!" >&2
+    exit 1
+fi
+if [[ ${#BUILD_USER} -ge 4 && "$BUILD_USER" != "root" && "$BUILD_USER" != "runner" ]] \
+    && /usr/bin/grep -q -i -F -e "$BUILD_USER" "$STRINGS_TMP"; then
+    echo "FAIL: Building account's login name leaked inside $APP_BUNDLE!" >&2
     exit 1
 fi
 

@@ -205,7 +205,7 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
                     src.resume()
                 } else {
                     lock.unlock()
-                    src.cancel()
+                    Self.discardNeverActivated(src)
                 }
             }
         }
@@ -242,7 +242,7 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
             timer.resume()
         } else {
             lock.unlock()
-            timer.cancel()
+            Self.discardNeverActivated(timer)
         }
     }
 
@@ -314,8 +314,20 @@ public final class VaultDirectoryWatcher: @unchecked Sendable {
             src.resume()
         } else {
             lock.unlock()
-            src.cancel()
+            Self.discardNeverActivated(src)
         }
+    }
+
+    /// Disposes of a dispatch source that lost a start/stop race before it was ever resumed.
+    ///
+    /// Dispatch sources are created inactive, and a cancel handler is only delivered once the
+    /// source has been activated. Cancelling a never-resumed file-system source therefore never
+    /// runs the handler that closes its `O_EVTONLY` descriptor, leaking one descriptor per lost
+    /// race (and keeping the watched volume busy). Cancelling first and then resuming guarantees
+    /// the cancel handler runs while no event handler can fire.
+    static func discardNeverActivated(_ source: DispatchSourceProtocol) {
+        source.cancel()
+        source.resume()
     }
 
     private func makeWatchSource(for url: URL, isDirectory: Bool) -> DispatchSourceFileSystemObject? {

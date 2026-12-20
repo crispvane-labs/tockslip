@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -36,16 +37,68 @@ FORBIDDEN_NAMES = {".DS_Store", ".env", "keystore.properties", "store-attributio
 FORBIDDEN_EXTS = {".jks", ".keystore", ".p8", ".p12", ".pem"}
 
 
+# Build/cache directories that are never part of the source tree. Used only by the
+# filesystem fallback when `--all` runs outside a Git work tree (e.g. an exported
+# source archive), so that the gate can never pass by silently scanning zero files.
+FALLBACK_SKIP_DIRS = {
+    ".git", ".build", ".swiftpm", ".gradle", ".idea", ".kotlin", ".cxx",
+    "build", "dist", "target", "node_modules", "DerivedData", "__pycache__",
+}
+
+
 def git_output(args: list[str]) -> str:
-    res = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    try:
+        res = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
     return res.stdout.strip()
+
+
+def repo_root() -> Path:
+    """The source tree this hook guards: the parent of `.githooks/`."""
+    return Path(__file__).resolve().parent.parent
+
+
+def inside_git_work_tree(root: Path) -> bool:
+    """True only when `root` itself is the top of a Git work tree (not merely nested in one)."""
+    if git_output(["rev-parse", "--is-inside-work-tree"]) != "true":
+        return False
+    top = git_output(["rev-parse", "--show-toplevel"])
+    if not top:
+        return False
+    try:
+        return Path(top).resolve() == root
+    except OSError:
+        return False
+
+
+def walk_source_tree(root: Path) -> list[str]:
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in FALLBACK_SKIP_DIRS)
+        for name in sorted(filenames):
+            found.append(str((Path(dirpath) / name).relative_to(root)))
+    return found
 
 
 def main() -> int:
     scan_all = "--all" in sys.argv[1:]
     errors: list[str] = []
 
-    if scan_all:
+    # Candidate paths are repo-relative, so always resolve them from the repo root
+    # regardless of the directory the hook was invoked from.
+    root = repo_root()
+    os.chdir(root)
+    in_git = inside_git_work_tree(root)
+
+    if scan_all and not in_git:
+        candidates = walk_source_tree(root)
+        print(
+            "Tockslip Zero-PII gate: not a Git work tree; scanning the source tree on disk "
+            "(commit-history email check skipped).",
+            file=sys.stderr,
+        )
+    elif scan_all:
         history_emails = git_output(["log", "--all", "--format=%ae\n%ce"]).splitlines()
         for raw_email in history_emails:
             email = raw_email.strip().lower()
@@ -73,6 +126,10 @@ def main() -> int:
             ["diff", "--cached", "--name-only", "--diff-filter=ACMR"]
         ).splitlines()
 
+    if scan_all and not any(c.strip() for c in candidates):
+        errors.append("No files found to scan; refusing to report a clean result for an empty scan.")
+
+    scanned = 0
     for rel in candidates:
         rel = rel.strip()
         if not rel:
@@ -92,6 +149,7 @@ def main() -> int:
             text = p.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
+        scanned += 1
 
         for pat in PATH_PATTERNS:
             if pat.search(text):
@@ -110,6 +168,8 @@ def main() -> int:
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
+    if scan_all:
+        print(f"Tockslip Zero-PII gate: PASS ({scanned} text files scanned, 0 findings).")
     return 0
 
 

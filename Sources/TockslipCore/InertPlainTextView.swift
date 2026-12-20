@@ -212,6 +212,7 @@ public final class InertPlainTextView: NSTextView {
     }
 
     public func pastePlainUTF8FromPasteboard(_ pasteboard: NSPasteboard) {
+        guard isEditable else { return }
         guard let raw = pasteboard.string(forType: .string) else { return }
         // Normalize CRLF -> LF literal plain text with zero link attributes and zero visual emoticons.
         let literal = TockslipCoreEngine.sanitizePlainTextNoVisualEmoticons(raw)

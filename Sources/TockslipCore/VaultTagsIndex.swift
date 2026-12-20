@@ -56,13 +56,21 @@ public enum VaultTagsIndex {
     }
 
     /// Atomically saves the Tags list as a UTF-8 Markdown note at `destinationURL`.
+    ///
+    /// When `destinationURL` already ends in `.md` it is exactly the location the user confirmed in
+    /// the save panel (including any "Replace?" prompt), so it is written as-is. When the extension
+    /// is missing, `.md` is appended; that derived path was never shown to or confirmed by the user,
+    /// so it is created exclusively and an existing file there is never replaced
+    /// (`CocoaError.fileWriteFileExists` is thrown instead).
     @discardableResult
     public static func saveTagsMarkdown(_ markdown: String, to destinationURL: URL) throws -> URL {
         let finalURL = resolvedMarkdownExportURL(for: destinationURL)
-        guard let data = markdown.data(using: .utf8) else {
-            throw CocoaError(.fileWriteInapplicableStringEncoding)
+        let data = Data(markdown.utf8)
+        if finalURL == destinationURL {
+            try data.write(to: finalURL, options: [.atomic])
+        } else {
+            try data.write(to: finalURL, options: [.withoutOverwriting])
         }
-        try data.write(to: finalURL, options: [.atomic])
         return finalURL
     }
 }

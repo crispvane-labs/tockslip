@@ -53,7 +53,7 @@ jobs:
           TOCKSLIP_REQUIRE_RUST_FFI: "1"
         run: |
           ./scripts/build_macos_app.sh dist/Tockslip.app
-          ./scripts/package_dmg.sh 0.1.0
+          ./scripts/package_dmg.sh 0.5.5
           ./scripts/smoke_test_bundle.sh dist/Tockslip.app
 
       - name: Verify zero-network App Sandbox entitlements & Zero-PII binary hygiene
@@ -73,4 +73,4 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: "dist/Tockslip-0.1.0-macOS.zip"
+          subject-path: "dist/Tockslip-0.5.5-macOS.zip"

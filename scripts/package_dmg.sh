@@ -10,9 +10,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="${TOCKSLIP_DIST_DIR:-$REPO_ROOT/dist}"
 APP_BUNDLE="$DIST_DIR/Tockslip.app"
-VERSION="${1:-0.1.0}"
-DMG_PATH="$DIST_DIR/Tockslip-${VERSION}-macOS.dmg"
-ZIP_PATH="$DIST_DIR/Tockslip-${VERSION}-macOS.zip"
+VERSION="${1:-}"
 
 if [[ -n "${TOCKSLIP_BUILD_SCRATCH:-}" ]]; then
     mkdir -p "$TOCKSLIP_BUILD_SCRATCH"
@@ -27,19 +25,37 @@ if [[ ! -d "$APP_BUNDLE" ]]; then
     "$REPO_ROOT/scripts/build_macos_app.sh" "$APP_BUNDLE"
 fi
 
+# Default the artifact version to the version actually stamped in the bundle, so a package can
+# never be labelled with a version different from the app inside it by accident.
+if [[ -z "$VERSION" ]]; then
+    VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_BUNDLE/Contents/Info.plist")"
+fi
+if [[ ! "$VERSION" =~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' ]]; then
+    echo "ERROR: version label '$VERSION' may only contain letters, digits, '.', '_' and '-'." >&2
+    exit 1
+fi
+DMG_PATH="$DIST_DIR/Tockslip-${VERSION}-macOS.dmg"
+ZIP_PATH="$DIST_DIR/Tockslip-${VERSION}-macOS.zip"
+
+# Never package a bundle whose signature does not verify.
+/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
+
 rm -f "$DMG_PATH" "$ZIP_PATH"
-cp -R "$APP_BUNDLE" "$STAGE_DMG/Tockslip.app"
+/usr/bin/ditto "$APP_BUNDLE" "$STAGE_DMG/Tockslip.app"
+/usr/bin/codesign --verify --deep --strict "$STAGE_DMG/Tockslip.app"
 ln -s /Applications "$STAGE_DMG/Applications"
 
 echo "==> Creating deterministic macOS .zip bundle archive..."
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ZIP_PATH"
 
+HDIUTIL_LOG="$STAGE_DMG.hdiutil.log"
+trap 'rm -rf "$STAGE_DMG" "$HDIUTIL_LOG"' EXIT
 if /usr/bin/hdiutil create \
     -volname "Tockslip ${VERSION}" \
     -srcfolder "$STAGE_DMG" \
     -ov \
     -format UDZO \
-    "$DMG_PATH" >/dev/null 2>&1; then
+    "$DMG_PATH" >"$HDIUTIL_LOG" 2>&1; then
     echo "==> Created macOS UDZO Disk Image: $DMG_PATH"
     echo "==> Verifying UDZO Disk Image integrity..."
     VERIFY_OK=0
@@ -59,7 +75,17 @@ if /usr/bin/hdiutil create \
     fi
     echo "==> Verified macOS UDZO Disk Image: $DMG_PATH"
 else
-    echo "==> Note: hdiutil kernel DiskImages driver unavailable in isolated environment; .zip archive ready at $ZIP_PATH"
+    # A missing .dmg must never look like a successful release. Show why hdiutil failed and stop,
+    # unless the caller explicitly accepts a .zip-only package (e.g. a container without the
+    # DiskImages driver) by setting TOCKSLIP_ALLOW_ZIP_ONLY=1.
+    rm -f "$DMG_PATH"
+    echo "ERROR: hdiutil could not create $DMG_PATH:" >&2
+    /bin/cat "$HDIUTIL_LOG" >&2 || true
+    if [[ "${TOCKSLIP_ALLOW_ZIP_ONLY:-0}" != "1" ]]; then
+        echo "       Set TOCKSLIP_ALLOW_ZIP_ONLY=1 to accept the .zip archive alone." >&2
+        exit 1
+    fi
+    echo "==> TOCKSLIP_ALLOW_ZIP_ONLY=1: continuing with the .zip archive only: $ZIP_PATH"
 fi
 
 (

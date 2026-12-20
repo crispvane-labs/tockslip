@@ -31,11 +31,61 @@ public enum LineNumberCalculator {
             }
             index = nextIndex
         }
-        let lastUnit = nsText.character(at: length - 1)
-        if lastUnit == 0x0A || lastUnit == 0x0D {
+        // `NSString.lineRange` ends a line at LF, CR, CRLF, NEL (U+0085), LINE SEPARATOR (U+2028)
+        // and PARAGRAPH SEPARATOR (U+2029). A trailing terminator of any of these kinds opens a new
+        // empty last line, so all of them must be recognised here or the count is one line short.
+        if isLineTerminator(nsText.character(at: length - 1)) {
             starts.append(length)
         }
         return starts
+    }
+
+    static func isLineTerminator(_ unit: unichar) -> Bool {
+        unit == 0x0A || unit == 0x0D || unit == 0x85 || unit == 0x2028 || unit == 0x2029
+    }
+}
+
+/// Pure geometry for placing a gutter label beside a line of editor text.
+public enum LineNumberGutterLayout {
+
+    /// Returns the y-coordinate (flipped, top-left origin) at which to draw a line-number label so
+    /// that its text baseline sits on the same baseline as the editor line it numbers.
+    ///
+    /// The editor uses `lineHeightMultiple = 1.6`, and TextKit puts the extra leading *above* the
+    /// glyphs, so the text sits near the bottom of its line fragment. Centring the (smaller) label
+    /// in the fragment therefore draws every number visibly higher than its line. Baseline
+    /// alignment is what programmer editors do and stays correct for taller header lines and for
+    /// any zoom level.
+    ///
+    /// - Parameters:
+    ///   - fragmentMinY: top of the line fragment in the ruler's coordinate space.
+    ///   - fragmentHeight: height of the line fragment.
+    ///   - baselineOffsetInFragment: distance from the fragment top down to the text baseline, or
+    ///     `nil` when unknown, in which case the label is centred vertically as a fallback.
+    ///   - labelAscender: ascender of the gutter font.
+    ///   - labelHeight: rendered height of the label.
+    public static func labelOriginY(
+        fragmentMinY: CGFloat,
+        fragmentHeight: CGFloat,
+        baselineOffsetInFragment: CGFloat?,
+        labelAscender: CGFloat,
+        labelHeight: CGFloat
+    ) -> CGFloat {
+        if let baseline = baselineOffsetInFragment, baseline > 0, baseline <= fragmentHeight + 0.5 {
+            return fragmentMinY + baseline - labelAscender
+        }
+        return fragmentMinY + max(0, (fragmentHeight - labelHeight) / 2.0)
+    }
+
+    /// Baseline offset TextKit would use for an empty trailing line (the "extra line fragment"),
+    /// which has no glyph to measure: the fragment bottom, minus paragraph spacing, minus descent.
+    public static func estimatedBaselineOffset(
+        fragmentHeight: CGFloat,
+        bodyFontDescender: CGFloat,
+        paragraphSpacing: CGFloat
+    ) -> CGFloat? {
+        let offset = fragmentHeight - max(0, paragraphSpacing) - abs(bodyFontDescender)
+        return offset > 0 ? offset : nil
     }
 }
 
@@ -186,10 +236,19 @@ public final class LineNumberRulerView: NSRulerView {
         let nsText = textView.string as NSString
         let totalLength = nsText.length
 
-        func drawNumber(_ number: Int, inLineRect lineRect: NSRect) {
+        let bodyFont = InertPlainTextView.bodyMonospaceFont(size: textView.currentBodyFontSize)
+        let bodyParagraphSpacing = InertPlainTextView.defaultParagraphStyle(for: bodyFont).paragraphSpacing
+
+        func drawNumber(_ number: Int, inLineRect lineRect: NSRect, baselineOffset: CGFloat?) {
             let label = "\(number)" as NSString
             let size = label.size(withAttributes: attrs)
-            let drawY = originY + lineRect.minY + max(0, (lineRect.height - size.height) / 2.0)
+            let drawY = LineNumberGutterLayout.labelOriginY(
+                fragmentMinY: originY + lineRect.minY,
+                fragmentHeight: lineRect.height,
+                baselineOffsetInFragment: baselineOffset,
+                labelAscender: font.ascender,
+                labelHeight: size.height
+            )
             let drawX = max(4.0, bounds.width - size.width - 10.0)
             if drawY + size.height >= rect.minY - 20 && drawY <= rect.maxY + 20 {
                 label.draw(at: NSPoint(x: drawX, y: drawY), withAttributes: attrs)
@@ -199,7 +258,17 @@ public final class LineNumberRulerView: NSRulerView {
         if totalLength == 0 {
             let extra = layoutManager.extraLineFragmentRect
             let fallbackHeight = max(font.pointSize * 1.4, extra.height)
-            drawNumber(1, inLineRect: NSRect(x: 0, y: extra.minY, width: 0, height: fallbackHeight))
+            drawNumber(
+                1,
+                inLineRect: NSRect(x: 0, y: extra.minY, width: 0, height: fallbackHeight),
+                baselineOffset: extra.height > 0
+                    ? LineNumberGutterLayout.estimatedBaselineOffset(
+                        fragmentHeight: extra.height,
+                        bodyFontDescender: bodyFont.descender,
+                        paragraphSpacing: bodyParagraphSpacing
+                    )
+                    : nil
+            )
             return
         }
 
@@ -221,7 +290,8 @@ public final class LineNumberRulerView: NSRulerView {
             let range = nsText.lineRange(for: NSRange(location: index, length: 0))
             let glyphIndex = layoutManager.glyphIndexForCharacter(at: index)
             let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil, withoutAdditionalLayout: false)
-            drawNumber(lineNumber, inLineRect: lineRect)
+            let baselineOffset = layoutManager.location(forGlyphAt: glyphIndex).y
+            drawNumber(lineNumber, inLineRect: lineRect, baselineOffset: baselineOffset)
 
             let nextIndex = NSMaxRange(range)
             if nextIndex <= index { break }
@@ -234,7 +304,16 @@ public final class LineNumberRulerView: NSRulerView {
         }
 
         if index == totalLength && layoutManager.extraLineFragmentRect.height > 0 {
-            drawNumber(lineNumber, inLineRect: layoutManager.extraLineFragmentRect)
+            let extra = layoutManager.extraLineFragmentRect
+            drawNumber(
+                lineNumber,
+                inLineRect: extra,
+                baselineOffset: LineNumberGutterLayout.estimatedBaselineOffset(
+                    fragmentHeight: extra.height,
+                    bodyFontDescender: bodyFont.descender,
+                    paragraphSpacing: bodyParagraphSpacing
+                )
+            )
         }
     }
 }

@@ -1040,9 +1040,15 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         let completeSave: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .OK, let targetURL = panel.url else { return }
             do {
+                let accessed = targetURL.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed {
+                        targetURL.stopAccessingSecurityScopedResource()
+                    }
+                }
                 let savedURL = try VaultTagsIndex.saveTagsMarkdown(content, to: targetURL)
                 self.tagsStatusLabel?.stringValue = "Saved \(savedURL.lastPathComponent)"
-                if savedURL.standardizedFileURL.path.hasPrefix(self.folderController.rootFolderURL.standardizedFileURL.path) {
+                if VaultFolderController.isStandardizedItem(savedURL, insideDirectory: self.folderController.rootFolderURL) {
                     self.refreshNotesList(synchronous: false, preserveEditorCaret: true)
                 }
             } catch {
@@ -1165,56 +1171,84 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         let handleMove: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .OK, let destinationDir = panel.url else { return }
             let vaultRoot = self.folderController.rootFolderURL.standardizedFileURL
-            let activeURL = self.currentSession.fileURL?.standardizedFileURL
-            var activeWasMoved = false
+            let activeURLBeforeFlush = self.currentSession.fileURL?.standardizedFileURL
 
+            var sourceURLByEntryPath: [String: URL] = [:]
             for entry in targets {
                 let std = entry.url.standardizedFileURL
-                if std == activeURL {
+                var sourceURL = std
+                if std == activeURLBeforeFlush {
                     self.flushCurrentSession(freezeFilename: true)
-                    activeWasMoved = true
+                    if let flushedURL = self.currentSession.fileURL?.standardizedFileURL {
+                        sourceURL = flushedURL
+                    }
                 }
                 if let popout = self.popoutNoteWindows.removeValue(forKey: std) {
                     popout.window.close()
                 }
+                sourceURLByEntryPath[entry.relativePath] = sourceURL
             }
 
+            let accessed = destinationDir.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    destinationDir.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let report: VaultFolderController.MoveNotesReport
             do {
-                let outcomes = try self.folderController.moveNotes(
-                    targets.map(\.url),
+                report = try self.folderController.moveNotesReportingFailures(
+                    targets.compactMap { sourceURLByEntryPath[$0.relativePath] },
                     toDestinationDirectory: destinationDir
                 )
-                let movedBySource = Dictionary(uniqueKeysWithValues: outcomes.map { ($0.sourceURL.standardizedFileURL, $0.destinationURL.standardizedFileURL) })
-                let canonicalVaultPrefix = vaultRoot.resolvingSymlinksInPath().path + "/"
-
-                var pathsToUnpin: [String] = []
-                for entry in targets {
-                    guard let newURL = movedBySource[entry.url.standardizedFileURL] else { continue }
-                    let newPath = newURL.resolvingSymlinksInPath().path
-                    if newPath.hasPrefix(canonicalVaultPrefix) {
-                        let newRel = String(newPath.dropFirst(canonicalVaultPrefix.count))
-                        self.pinnedNotesStore.updatePath(from: entry.relativePath, to: newRel, inVaultRoot: vaultRoot)
-                    } else {
-                        pathsToUnpin.append(entry.relativePath)
-                    }
-                }
-                if !pathsToUnpin.isEmpty {
-                    self.pinnedNotesStore.unpinMany(relativePaths: pathsToUnpin, inVaultRoot: vaultRoot)
-                }
-
-                if activeWasMoved {
-                    self.startNewEmptySlipSession()
-                }
-                self.refreshNotesList(synchronous: true)
-                let movedCount = outcomes.count
-                if movedCount > 0 {
-                    let noun = movedCount == 1 ? "note" : "notes"
-                    self.showBanner("Moved \(movedCount) \(noun) to \(destinationDir.lastPathComponent).", isError: false)
-                } else {
-                    self.showBanner("Selected note(s) are already in \(destinationDir.lastPathComponent).", isError: false)
-                }
             } catch {
+                self.refreshNotesList(synchronous: true)
                 self.showBanner("Unable to move note(s) to \(destinationDir.lastPathComponent): \(error.localizedDescription)", isError: true)
+                return
+            }
+
+            let movedBySource = Dictionary(
+                report.moved.map { ($0.sourceURL.standardizedFileURL, $0.destinationURL.standardizedFileURL) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let canonicalVaultPrefix = vaultRoot.resolvingSymlinksInPath().path + "/"
+
+            var pathsToUnpin: [String] = []
+            for entry in targets {
+                guard let sourceURL = sourceURLByEntryPath[entry.relativePath],
+                      let newURL = movedBySource[sourceURL] else { continue }
+                let newPath = newURL.resolvingSymlinksInPath().path
+                if newPath.hasPrefix(canonicalVaultPrefix) {
+                    let newRel = String(newPath.dropFirst(canonicalVaultPrefix.count))
+                    self.pinnedNotesStore.updatePath(from: entry.relativePath, to: newRel, inVaultRoot: vaultRoot)
+                } else {
+                    pathsToUnpin.append(entry.relativePath)
+                }
+            }
+            if !pathsToUnpin.isEmpty {
+                self.pinnedNotesStore.unpinMany(relativePaths: pathsToUnpin, inVaultRoot: vaultRoot)
+            }
+
+            if let activeNow = self.currentSession.fileURL?.standardizedFileURL, movedBySource[activeNow] != nil {
+                self.startNewEmptySlipSession()
+            }
+            self.refreshNotesList(synchronous: true)
+
+            let movedCount = report.moved.count
+            let failedCount = report.failures.count
+            let movedNoun = movedCount == 1 ? "note" : "notes"
+            if failedCount > 0 {
+                let failedNoun = failedCount == 1 ? "note" : "notes"
+                let reason = report.failures.first?.error.localizedDescription ?? ""
+                self.showBanner(
+                    "Moved \(movedCount) \(movedNoun) to \(destinationDir.lastPathComponent); \(failedCount) \(failedNoun) could not be moved and stayed in place. \(reason)",
+                    isError: true
+                )
+            } else if movedCount > 0 {
+                self.showBanner("Moved \(movedCount) \(movedNoun) to \(destinationDir.lastPathComponent).", isError: false)
+            } else {
+                self.showBanner("Selected note(s) are already in \(destinationDir.lastPathComponent).", isError: false)
             }
         }
 
@@ -1330,6 +1364,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
                 }
             )
             popoutNoteWindows[key] = controller
+            controller.applyMarkdownSyntaxVisibility(hidden: markdownSyntaxPreferenceStore.isMarkdownSyntaxHidden)
             controller.applyMonochromeStyle(isDark: isEffectiveDarkAppearance())
             controller.window.makeKeyAndOrderFront(nil)
             hideBanner()
@@ -1450,6 +1485,9 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
             editor.hideMarkdownSyntax = hidden
             editor.applyTwoPrimitiveStyling()
             editor.setSelectedRange(sel)
+        }
+        for popout in popoutNoteWindows.values {
+            popout.applyMarkdownSyntaxVisibility(hidden: hidden)
         }
         editorLineNumberRulerView?.refreshLineNumbers()
     }
@@ -2731,6 +2769,13 @@ private final class NotePopoutWindowController: NSObject, NSWindowDelegate, NSTe
         textView.applyTwoPrimitiveStyling()
     }
 
+    func applyMarkdownSyntaxVisibility(hidden: Bool) {
+        let sel = textView.selectedRange()
+        textView.hideMarkdownSyntax = hidden
+        textView.applyTwoPrimitiveStyling()
+        textView.setSelectedRange(sel)
+    }
+
     func textDidChange(_ notification: Notification) {
         session.buffer = textView.string
         session.isDirty = true
@@ -2747,13 +2792,23 @@ private final class NotePopoutWindowController: NSObject, NSWindowDelegate, NSTe
         saveWorkItem?.cancel()
         saveWorkItem = nil
         guard session.isDirty else { return }
-        if let outcome = try? folderController.saveSession(session, allowAutoSlugRename: false) {
+        do {
+            let outcome = try folderController.saveSession(session, allowAutoSlugRename: false)
             switch outcome {
-            case .saved(let url), .conflictForked(let url):
+            case .saved(let url), .conflictForked(let url), .renamedAndSaved(_, let url):
+                window.title = "Tockslip — \(url.lastPathComponent)"
                 onSaved(url, session.buffer)
+            case .adoptedExternalChange(let updatedText):
+                textView.string = updatedText
+                textView.applyTwoPrimitiveStyling()
+            case .skippedExternalDeletion:
+                window.title = "Tockslip — NOT SAVED"
             default:
                 break
             }
+        } catch {
+            _ = folderController.writeEmergencySnapshot(for: session)
+            window.title = "Tockslip — NOT SAVED"
         }
     }
 

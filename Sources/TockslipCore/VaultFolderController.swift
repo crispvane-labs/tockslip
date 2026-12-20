@@ -148,6 +148,15 @@ public final class VaultFolderController: @unchecked Sendable {
         return canonicalItem.hasPrefix(prefix)
     }
 
+    /// True when `itemURL` is the directory itself or a descendant, using a trailing-slash
+    /// prefix so sibling folders such as `NotesBackup` never match `Notes`.
+    public static func isStandardizedItem(_ itemURL: URL, insideDirectory rootURL: URL) -> Bool {
+        let root = rootURL.standardizedFileURL.path
+        let prefix = root.hasSuffix("/") ? root : (root + "/")
+        let item = itemURL.standardizedFileURL.path
+        return item == root || item.hasPrefix(prefix)
+    }
+
     public func resolveSafeSubfolderURL(_ relativeSubfolder: String?) throws -> URL {
         guard let rel = relativeSubfolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
               !rel.isEmpty else {
@@ -380,7 +389,7 @@ public final class VaultFolderController: @unchecked Sendable {
         try Data(text.utf8).write(to: destinationURL, options: .atomic)
     }
 
-    private func allocateConflictURL(for originalURL: URL, now: Date) -> URL {
+    private func allocateConflictURL(for originalURL: URL, now: Date) throws -> URL {
         let dir = originalURL.deletingLastPathComponent()
         let fm = FileManager.default
         let baseName = TockslipCoreEngine.formatConflictFilename(
@@ -404,7 +413,7 @@ public final class VaultFolderController: @unchecked Sendable {
                 return candidateURL
             }
         }
-        return baseURL
+        throw CocoaError(.fileWriteFileExists)
     }
 
     @discardableResult
@@ -526,7 +535,7 @@ public final class VaultFolderController: @unchecked Sendable {
         // creates exactly one fork rather than an unbounded storm on subsequent autosaves.
         if fileExistsOnDisk {
             if session.isNonUTF8Legacy {
-                let conflictURL = allocateConflictURL(for: currentURL, now: now)
+                let conflictURL = try allocateConflictURL(for: currentURL, now: now)
                 try writeAtomicallyCoordinated(session.buffer, to: conflictURL)
                 let digest = TockslipCoreEngine.sha256Hex(session.buffer)
                 session.recordSavedDiskState(url: conflictURL, sha256: digest, sequence: session.assignedSequence)
@@ -534,10 +543,10 @@ public final class VaultFolderController: @unchecked Sendable {
                 try? recordRollingSnapshotIfNeeded(for: session, now: now, force: true)
                 return .conflictForked(conflictURL: conflictURL)
             }
-            let diskData = try Data(contentsOf: currentURL)
-            let currentDiskHash = TockslipCoreEngine.sha256Hex(diskData)
+            let diskResult = try readNoteResultCoordinated(at: currentURL)
+            let currentDiskHash = diskResult.rawSHA256
             if let expectedHash = session.lastDiskSHA256, currentDiskHash != expectedHash {
-                let conflictURL = allocateConflictURL(for: currentURL, now: now)
+                let conflictURL = try allocateConflictURL(for: currentURL, now: now)
                 try writeAtomicallyCoordinated(session.buffer, to: conflictURL)
                 let digest = TockslipCoreEngine.sha256Hex(session.buffer)
                 session.recordSavedDiskState(url: conflictURL, sha256: digest, sequence: session.assignedSequence)
@@ -569,8 +578,11 @@ public final class VaultFolderController: @unchecked Sendable {
                     .map { $0.lowercased() }
             )
 
-            if desiredName != currentURL.lastPathComponent && !otherLower.contains(desiredName.lowercased()) {
-                let newURL = currentURL.deletingLastPathComponent().appendingPathComponent(desiredName)
+            let newURL = currentURL.deletingLastPathComponent().appendingPathComponent(desiredName)
+            if desiredName != currentURL.lastPathComponent,
+               !otherLower.contains(desiredName.lowercased()),
+               Self.isStrictlyInsideVaultRoot(itemURL: newURL, rootURL: rootFolderURL),
+               !FileManager.default.fileExists(atPath: newURL.path) {
                 try writeAtomicallyCoordinated(session.buffer, to: newURL)
                 if newURL.standardizedFileURL != currentURL.standardizedFileURL {
                     try? FileManager.default.removeItem(at: currentURL)
@@ -731,22 +743,75 @@ public final class VaultFolderController: @unchecked Sendable {
         }
     }
 
+    /// A note that could not be moved, with the reason.
+    public struct MoveNoteFailure: Sendable {
+        public let sourceURL: URL
+        public let error: Error
+
+        public init(sourceURL: URL, error: Error) {
+            self.sourceURL = sourceURL
+            self.error = error
+        }
+    }
+
+    /// Result of a batch move: every note that moved, plus every note that did not.
+    public struct MoveNotesReport: Sendable {
+        public let moved: [MovedNoteOutcome]
+        public let failures: [MoveNoteFailure]
+
+        public init(moved: [MovedNoteOutcome], failures: [MoveNoteFailure]) {
+            self.moved = moved
+            self.failures = failures
+        }
+    }
+
+    /// Upper bound on `_1`, `_2`, … collision suffixes tried per note before giving up.
+    static let maxMoveCollisionAttempts = 10_000
+
     /// Moves one or more Markdown notes to `destinationDir` anywhere on the filesystem,
     /// avoiding overwrites by appending `_1`, `_2`, … when a filename collision occurs.
     @discardableResult
     public func moveNotes(_ sourceURLs: [URL], toDestinationDirectory destinationDir: URL) throws -> [MovedNoteOutcome] {
+        let report = try moveNotesReportingFailures(sourceURLs, toDestinationDirectory: destinationDir)
+        if report.moved.isEmpty, let first = report.failures.first {
+            throw first.error
+        }
+        return report.moved
+    }
+
+    /// Batch move that keeps going after a per-note failure and reports both outcomes.
+    /// Every source must be a regular file strictly inside `rootFolderURL` (symlinks refused).
+    public func moveNotesReportingFailures(
+        _ sourceURLs: [URL],
+        toDestinationDirectory destinationDir: URL
+    ) throws -> MoveNotesReport {
         let fm = FileManager.default
         let stdDestDir = destinationDir.standardizedFileURL
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: stdDestDir.path, isDirectory: &isDir), isDir.boolValue else {
             throw CocoaError(.fileNoSuchFile)
         }
+        let resolvedDestDir = stdDestDir.resolvingSymlinksInPath().standardizedFileURL
 
         var outcomes: [MovedNoteOutcome] = []
+        var failures: [MoveNoteFailure] = []
+        var seenSources = Set<String>()
+
         for rawSource in sourceURLs {
             let sourceURL = rawSource.standardizedFileURL
-            guard fm.fileExists(atPath: sourceURL.path) else { continue }
-            if sourceURL.deletingLastPathComponent().standardizedFileURL == stdDestDir {
+            guard seenSources.insert(sourceURL.path).inserted else { continue }
+
+            guard Self.isStrictlyInsideVaultRoot(itemURL: sourceURL, rootURL: rootFolderURL) else {
+                failures.append(MoveNoteFailure(sourceURL: sourceURL, error: CocoaError(.fileWriteNoPermission)))
+                continue
+            }
+            guard let attrs = try? fm.attributesOfItem(atPath: sourceURL.path) else { continue }
+            guard (attrs[.type] as? FileAttributeType) == .typeRegular else {
+                failures.append(MoveNoteFailure(sourceURL: sourceURL, error: CocoaError(.fileWriteNoPermission)))
+                continue
+            }
+            let resolvedSourceDir = sourceURL.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            if resolvedSourceDir == resolvedDestDir {
                 continue
             }
 
@@ -754,16 +819,34 @@ public final class VaultFolderController: @unchecked Sendable {
             let ext = sourceURL.pathExtension
             var candidate = stdDestDir.appendingPathComponent(sourceURL.lastPathComponent)
             var suffix = 1
-            while fm.fileExists(atPath: candidate.path) {
+            var moved = false
+            var lastError: Error = CocoaError(.fileWriteFileExists)
+
+            while suffix <= Self.maxMoveCollisionAttempts {
+                if !fm.fileExists(atPath: candidate.path) {
+                    do {
+                        try fm.moveItem(at: sourceURL, to: candidate)
+                        moved = true
+                        break
+                    } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                        lastError = error
+                    } catch {
+                        lastError = error
+                        break
+                    }
+                }
                 let nextName = ext.isEmpty ? "\(baseName)_\(suffix)" : "\(baseName)_\(suffix).\(ext)"
                 candidate = stdDestDir.appendingPathComponent(nextName)
                 suffix += 1
             }
 
-            try fm.moveItem(at: sourceURL, to: candidate)
-            outcomes.append(MovedNoteOutcome(sourceURL: sourceURL, destinationURL: candidate.standardizedFileURL))
+            if moved {
+                outcomes.append(MovedNoteOutcome(sourceURL: sourceURL, destinationURL: candidate.standardizedFileURL))
+            } else {
+                failures.append(MoveNoteFailure(sourceURL: sourceURL, error: lastError))
+            }
         }
-        return outcomes
+        return MoveNotesReport(moved: outcomes, failures: failures)
     }
 
     private func listAllVaultMarkdownFilenames() -> [String] {
