@@ -4,6 +4,7 @@
 import AppKit
 import Foundation
 import TockslipCore
+import UniformTypeIdentifiers
 
 private final class SearchGenerationCounter: @unchecked Sendable {
     private let lock = NSLock()
@@ -60,6 +61,10 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private var shortcutSettingsStatusLabel: NSTextField?
     private var tagsWindow: NSWindow?
     private var tagsTextView: InertPlainTextView?
+    private var tagsSaveButton: TockslipMonochromeButton?
+    private var tagsStatusLabel: NSTextField?
+    private var tagsActionBar: NSView?
+    private var tagsActionBarDivider: NSView?
     private var popoutNoteWindows: [URL: NotePopoutWindowController] = [:]
     private var snapshotsWindow: NSWindow?
     private var snapshotsTableView: NSTableView?
@@ -746,7 +751,8 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         if let existing = tagsWindow, let textView = tagsTextView {
             textView.string = content
             textView.applyTwoPrimitiveStyling()
-            existing.backgroundColor = TockslipMonochromePalette.background
+            tagsStatusLabel?.stringValue = ""
+            refreshMonochromeChrome(isDark: isEffectiveDarkAppearance())
             existing.makeKeyAndOrderFront(nil)
             textView.scrollToBeginningOfDocument(nil)
             return
@@ -765,8 +771,40 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         win.center()
         win.title = "Tockslip — Tags"
 
-        let scroll = NSScrollView(frame: tagsRect)
-        scroll.autoresizingMask = [.width, .height]
+        let container = NSView(frame: tagsRect)
+        container.wantsLayer = true
+        container.autoresizingMask = [.width, .height]
+
+        let actionBar = NSView()
+        actionBar.wantsLayer = true
+        actionBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let saveButton = TockslipMonochromeButton(
+            title: "Save",
+            target: self,
+            action: #selector(handleSaveTagsMarkdown(_:))
+        )
+        saveButton.translatesAutoresizingMaskIntoConstraints = false
+        saveButton.setAccessibilityLabel("Save Tags as Markdown Note")
+
+        let statusLabel = NSTextField(labelWithString: "")
+        statusLabel.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        statusLabel.textColor = TockslipMonochromePalette.foreground
+        statusLabel.lineBreakMode = .byTruncatingMiddle
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.translatesAutoresizingMaskIntoConstraints = false
+
+        actionBar.addSubview(saveButton)
+        actionBar.addSubview(statusLabel)
+        actionBar.addSubview(divider)
+
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 512))
+        scroll.translatesAutoresizingMaskIntoConstraints = false
 
         let textView = InertPlainTextView()
         textView.isEditable = false
@@ -775,11 +813,81 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         textView.applyTwoPrimitiveStyling()
         textView.configureForScrollView(scroll)
 
-        win.contentView = scroll
-        win.makeKeyAndOrderFront(nil)
-        textView.scrollToBeginningOfDocument(nil)
+        container.addSubview(actionBar)
+        container.addSubview(scroll)
+
+        NSLayoutConstraint.activate([
+            actionBar.topAnchor.constraint(equalTo: container.topAnchor),
+            actionBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            actionBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            actionBar.heightAnchor.constraint(equalToConstant: 48),
+
+            saveButton.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: 12),
+            saveButton.centerYAnchor.constraint(equalTo: actionBar.centerYAnchor),
+            saveButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
+            saveButton.heightAnchor.constraint(equalToConstant: 32),
+
+            statusLabel.leadingAnchor.constraint(equalTo: saveButton.trailingAnchor, constant: 12),
+            statusLabel.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -12),
+            statusLabel.centerYAnchor.constraint(equalTo: actionBar.centerYAnchor),
+
+            divider.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor),
+            divider.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+
+            scroll.topAnchor.constraint(equalTo: actionBar.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        win.contentView = container
         tagsWindow = win
         tagsTextView = textView
+        tagsSaveButton = saveButton
+        tagsStatusLabel = statusLabel
+        tagsActionBar = actionBar
+        tagsActionBarDivider = divider
+
+        refreshMonochromeChrome(isDark: isEffectiveDarkAppearance())
+        win.makeKeyAndOrderFront(nil)
+        textView.scrollToBeginningOfDocument(nil)
+    }
+
+    @objc private func handleSaveTagsMarkdown(_ sender: Any?) {
+        tagsSaveButton?.flashClickedTick()
+        let content = tagsTextView?.string ?? VaultTagsIndex.formattedReadOnlyTagsText(
+            hashtags: VaultTagsIndex.collectAlphabeticalHashtags(in: folderController)
+        )
+
+        let panel = NSSavePanel()
+        panel.title = "Save Tags as Markdown Note"
+        panel.prompt = "Save"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.nameFieldStringValue = VaultTagsIndex.defaultExportFilename()
+        panel.directoryURL = folderController.rootFolderURL
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+
+        let completeSave: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .OK, let targetURL = panel.url else { return }
+            do {
+                let savedURL = try VaultTagsIndex.saveTagsMarkdown(content, to: targetURL)
+                self.tagsStatusLabel?.stringValue = "Saved \(savedURL.lastPathComponent)"
+                if savedURL.standardizedFileURL.path.hasPrefix(self.folderController.rootFolderURL.standardizedFileURL.path) {
+                    self.refreshNotesList(synchronous: false, preserveEditorCaret: true)
+                }
+            } catch {
+                self.tagsStatusLabel?.stringValue = "Unable to save Markdown file."
+            }
+        }
+
+        if let hostWindow = tagsWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: completeSave)
+        } else {
+            completeSave(panel.runModal())
+        }
     }
 
     private var contextMenuTargetEntries: [VaultNoteEntry] = []
@@ -1152,6 +1260,11 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         pinnedButton?.applyMonochromeStyle(isDark: isDark)
         tagsButton?.applyMonochromeStyle(isDark: isDark)
         tagsWindow?.backgroundColor = isDark ? .black : .white
+        tagsWindow?.contentView?.layer?.backgroundColor = bgCG
+        tagsActionBar?.layer?.backgroundColor = bgCG
+        tagsActionBarDivider?.layer?.backgroundColor = outlineCG
+        tagsSaveButton?.applyMonochromeStyle(isDark: isDark)
+        tagsStatusLabel?.textColor = isDark ? .white : .black
         tagsTextView?.applyTwoPrimitiveStyling()
         for popout in popoutNoteWindows.values {
             popout.applyMonochromeStyle(isDark: isDark)

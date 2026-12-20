@@ -38,4 +38,31 @@ public enum VaultTagsIndex {
         }
         return lines.joined(separator: "\n")
     }
+
+    /// Generates a clean, zero-PII default Markdown filename for saving the Tags list.
+    public static func defaultExportFilename(date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "Tockslip_Tags_\(formatter.string(from: date)).md"
+    }
+
+    /// Ensures the destination URL carries a `.md` extension when saving the Tags list.
+    public static func resolvedMarkdownExportURL(for url: URL) -> URL {
+        if url.pathExtension.lowercased() == "md" {
+            return url
+        }
+        return url.appendingPathExtension("md")
+    }
+
+    /// Atomically saves the Tags list as a UTF-8 Markdown note at `destinationURL`.
+    @discardableResult
+    public static func saveTagsMarkdown(_ markdown: String, to destinationURL: URL) throws -> URL {
+        let finalURL = resolvedMarkdownExportURL(for: destinationURL)
+        guard let data = markdown.data(using: .utf8) else {
+            throw CocoaError(.fileWriteInapplicableStringEncoding)
+        }
+        try data.write(to: finalURL, options: [.atomic])
+        return finalURL
+    }
 }

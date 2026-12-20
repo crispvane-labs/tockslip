@@ -42,4 +42,26 @@ final class VaultTagsIndexTests: XCTestCase {
         XCTAssertFalse(rendered.contains("Type any #hashtag below in plain text into the Search box in Tockslip to locate matching notes."))
         XCTAssertTrue(rendered.contains("No #hashtags found"))
     }
+
+    func testSaveTagsMarkdownWritesUTF8FileAndEnsuresMarkdownExtension() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tockslip-tags-save-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let filename = VaultTagsIndex.defaultExportFilename()
+        XCTAssertTrue(filename.hasPrefix("Tockslip_Tags_"))
+        XCTAssertTrue(filename.hasSuffix(".md"))
+
+        let content = VaultTagsIndex.formattedReadOnlyTagsText(hashtags: ["#alpha", "#koha", "#zebra"])
+        let noExtURL = tempDir.appendingPathComponent("exported-tags")
+        let savedURL = try VaultTagsIndex.saveTagsMarkdown(content, to: noExtURL)
+        XCTAssertEqual(savedURL.pathExtension, "md")
+        XCTAssertEqual(try String(contentsOf: savedURL, encoding: .utf8), content)
+
+        let explicitMdURL = tempDir.appendingPathComponent("custom-tags.md")
+        let savedExplicit = try VaultTagsIndex.saveTagsMarkdown(content, to: explicitMdURL)
+        XCTAssertEqual(savedExplicit, explicitMdURL)
+        XCTAssertEqual(try String(contentsOf: savedExplicit, encoding: .utf8), content)
+    }
 }
