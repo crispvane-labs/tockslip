@@ -44,6 +44,21 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     private let launchAtLoginController = LaunchAtLoginController()
     private var editorScrollView: NSScrollView!
     private var editorLineNumberRulerView: LineNumberRulerView!
+    private var findReplaceBar: NSView!
+    private var findReplaceDivider: NSView!
+    private var findInputField: NSTextField!
+    private var replaceInputField: NSTextField!
+    private var findMatchCountLabel: NSTextField!
+    private var findPreviousButton: TockslipMonochromeButton!
+    private var findNextButton: TockslipMonochromeButton!
+    private var findCaseSensitiveButton: TockslipMonochromeButton!
+    private var findCloseButton: TockslipMonochromeButton!
+    private var replaceOneButton: TockslipMonochromeButton!
+    private var replaceAllButton: TockslipMonochromeButton!
+    private var editorScrollTopToBannerConstraint: NSLayoutConstraint!
+    private var editorScrollTopToFindBarConstraint: NSLayoutConstraint!
+    private var isFindCaseSensitive: Bool = false
+    private var currentFindMatches: [NSRange] = []
     private var sidebarStatusBarContainer: NSView!
     private var sidebarStatusBarDivider: NSView!
     private var sidebarStatusBarLabel: NSTextField!
@@ -426,6 +441,10 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editorTextView.autoresizingMask = [.width]
         editorTextView.onEscapeFocusExit = { [weak self] in
             guard let self else { return }
+            if let bar = self.findReplaceBar, !bar.isHidden {
+                self.handleCloseFindAndReplace(nil)
+                return
+            }
             if self.mainSplitView.isLeadingCollapsed {
                 self.mainSplitView.toggleLeadingSidebar()
                 self.syncSidebarToggleUIState()
@@ -445,15 +464,144 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editorScroll.hasVerticalRuler = true
         applyLineNumbersVisibility()
 
+        findReplaceBar = NSView()
+        findReplaceBar.wantsLayer = true
+        findReplaceBar.isHidden = true
+        findReplaceBar.translatesAutoresizingMaskIntoConstraints = false
+
+        findReplaceDivider = NSView()
+        findReplaceDivider.wantsLayer = true
+        findReplaceDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        findInputField = NSTextField()
+        findInputField.placeholderString = "Find in current slip"
+        findInputField.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        findInputField.isBordered = false
+        findInputField.drawsBackground = true
+        findInputField.focusRingType = .none
+        findInputField.wantsLayer = true
+        findInputField.layer?.cornerRadius = 6
+        findInputField.layer?.borderWidth = 1
+        findInputField.delegate = self
+        findInputField.translatesAutoresizingMaskIntoConstraints = false
+        findInputField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        findInputField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        findInputField.setAccessibilityLabel("Find Text")
+
+        replaceInputField = NSTextField()
+        replaceInputField.placeholderString = "Replace with"
+        replaceInputField.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        replaceInputField.isBordered = false
+        replaceInputField.drawsBackground = true
+        replaceInputField.focusRingType = .none
+        replaceInputField.wantsLayer = true
+        replaceInputField.layer?.cornerRadius = 6
+        replaceInputField.layer?.borderWidth = 1
+        replaceInputField.delegate = self
+        replaceInputField.translatesAutoresizingMaskIntoConstraints = false
+        replaceInputField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        replaceInputField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        replaceInputField.setAccessibilityLabel("Replace Text")
+
+        findMatchCountLabel = NSTextField(labelWithString: "0 of 0")
+        findMatchCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        findMatchCountLabel.textColor = TockslipMonochromePalette.foreground
+        findMatchCountLabel.alignment = .right
+        findMatchCountLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        findPreviousButton = TockslipMonochromeButton(title: "Prev", target: self, action: #selector(handleFindPreviousMatch(_:)))
+        findPreviousButton.translatesAutoresizingMaskIntoConstraints = false
+        findNextButton = TockslipMonochromeButton(title: "Next", target: self, action: #selector(handleFindNextMatch(_:)))
+        findNextButton.translatesAutoresizingMaskIntoConstraints = false
+        findCaseSensitiveButton = TockslipMonochromeButton(title: "Aa", target: self, action: #selector(handleToggleFindCaseSensitive(_:)))
+        findCaseSensitiveButton.translatesAutoresizingMaskIntoConstraints = false
+        findCaseSensitiveButton.toolTip = "Match Case"
+        findCloseButton = TockslipMonochromeButton(title: "Done", target: self, action: #selector(handleCloseFindAndReplace(_:)))
+        findCloseButton.translatesAutoresizingMaskIntoConstraints = false
+
+        replaceOneButton = TockslipMonochromeButton(title: "Replace", target: self, action: #selector(handleReplaceCurrentMatch(_:)))
+        replaceOneButton.translatesAutoresizingMaskIntoConstraints = false
+        replaceAllButton = TockslipMonochromeButton(title: "Replace All", target: self, action: #selector(handleReplaceAllMatches(_:)))
+        replaceAllButton.translatesAutoresizingMaskIntoConstraints = false
+
+        findReplaceBar.addSubview(findInputField)
+        findReplaceBar.addSubview(findMatchCountLabel)
+        findReplaceBar.addSubview(findPreviousButton)
+        findReplaceBar.addSubview(findNextButton)
+        findReplaceBar.addSubview(findCaseSensitiveButton)
+        findReplaceBar.addSubview(findCloseButton)
+        findReplaceBar.addSubview(replaceInputField)
+        findReplaceBar.addSubview(replaceOneButton)
+        findReplaceBar.addSubview(replaceAllButton)
+        findReplaceBar.addSubview(findReplaceDivider)
+
         editorContainer.addSubview(conflictBannerLabel)
+        editorContainer.addSubview(findReplaceBar)
         editorContainer.addSubview(editorScroll)
+
+        editorScrollTopToBannerConstraint = editorScroll.topAnchor.constraint(equalTo: conflictBannerLabel.bottomAnchor, constant: 4)
+        editorScrollTopToFindBarConstraint = editorScroll.topAnchor.constraint(equalTo: findReplaceBar.bottomAnchor)
 
         NSLayoutConstraint.activate([
             conflictBannerLabel.topAnchor.constraint(equalTo: editorContainer.topAnchor, constant: 6),
             conflictBannerLabel.leadingAnchor.constraint(equalTo: editorContainer.leadingAnchor, constant: 24),
             conflictBannerLabel.trailingAnchor.constraint(equalTo: editorContainer.trailingAnchor, constant: -24),
 
-            editorScroll.topAnchor.constraint(equalTo: conflictBannerLabel.bottomAnchor, constant: 4),
+            findReplaceBar.topAnchor.constraint(equalTo: conflictBannerLabel.bottomAnchor, constant: 4),
+            findReplaceBar.leadingAnchor.constraint(equalTo: editorContainer.leadingAnchor),
+            findReplaceBar.trailingAnchor.constraint(equalTo: editorContainer.trailingAnchor),
+            findReplaceBar.heightAnchor.constraint(equalToConstant: 86),
+
+            findInputField.topAnchor.constraint(equalTo: findReplaceBar.topAnchor, constant: 8),
+            findInputField.leadingAnchor.constraint(equalTo: findReplaceBar.leadingAnchor, constant: 16),
+            findInputField.heightAnchor.constraint(equalToConstant: 28),
+
+            findMatchCountLabel.leadingAnchor.constraint(equalTo: findInputField.trailingAnchor, constant: 8),
+            findMatchCountLabel.centerYAnchor.constraint(equalTo: findInputField.centerYAnchor),
+            findMatchCountLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 56),
+
+            findPreviousButton.leadingAnchor.constraint(equalTo: findMatchCountLabel.trailingAnchor, constant: 8),
+            findPreviousButton.centerYAnchor.constraint(equalTo: findInputField.centerYAnchor),
+            findPreviousButton.widthAnchor.constraint(equalToConstant: 54),
+            findPreviousButton.heightAnchor.constraint(equalToConstant: 28),
+
+            findNextButton.leadingAnchor.constraint(equalTo: findPreviousButton.trailingAnchor, constant: 6),
+            findNextButton.centerYAnchor.constraint(equalTo: findInputField.centerYAnchor),
+            findNextButton.widthAnchor.constraint(equalToConstant: 54),
+            findNextButton.heightAnchor.constraint(equalToConstant: 28),
+
+            findCaseSensitiveButton.leadingAnchor.constraint(equalTo: findNextButton.trailingAnchor, constant: 6),
+            findCaseSensitiveButton.centerYAnchor.constraint(equalTo: findInputField.centerYAnchor),
+            findCaseSensitiveButton.widthAnchor.constraint(equalToConstant: 46),
+            findCaseSensitiveButton.heightAnchor.constraint(equalToConstant: 28),
+
+            findCloseButton.leadingAnchor.constraint(equalTo: findCaseSensitiveButton.trailingAnchor, constant: 6),
+            findCloseButton.trailingAnchor.constraint(equalTo: findReplaceBar.trailingAnchor, constant: -16),
+            findCloseButton.centerYAnchor.constraint(equalTo: findInputField.centerYAnchor),
+            findCloseButton.widthAnchor.constraint(equalToConstant: 60),
+            findCloseButton.heightAnchor.constraint(equalToConstant: 28),
+
+            replaceInputField.topAnchor.constraint(equalTo: findInputField.bottomAnchor, constant: 8),
+            replaceInputField.leadingAnchor.constraint(equalTo: findReplaceBar.leadingAnchor, constant: 16),
+            replaceInputField.heightAnchor.constraint(equalToConstant: 28),
+
+            replaceOneButton.leadingAnchor.constraint(equalTo: replaceInputField.trailingAnchor, constant: 8),
+            replaceOneButton.centerYAnchor.constraint(equalTo: replaceInputField.centerYAnchor),
+            replaceOneButton.widthAnchor.constraint(equalToConstant: 82),
+            replaceOneButton.heightAnchor.constraint(equalToConstant: 28),
+
+            replaceAllButton.leadingAnchor.constraint(equalTo: replaceOneButton.trailingAnchor, constant: 6),
+            replaceAllButton.trailingAnchor.constraint(equalTo: findReplaceBar.trailingAnchor, constant: -16),
+            replaceAllButton.centerYAnchor.constraint(equalTo: replaceInputField.centerYAnchor),
+            replaceAllButton.widthAnchor.constraint(equalToConstant: 104),
+            replaceAllButton.heightAnchor.constraint(equalToConstant: 28),
+
+            findReplaceDivider.leadingAnchor.constraint(equalTo: findReplaceBar.leadingAnchor),
+            findReplaceDivider.trailingAnchor.constraint(equalTo: findReplaceBar.trailingAnchor),
+            findReplaceDivider.bottomAnchor.constraint(equalTo: findReplaceBar.bottomAnchor),
+            findReplaceDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            editorScrollTopToBannerConstraint,
             editorScroll.leadingAnchor.constraint(equalTo: editorContainer.leadingAnchor),
             editorScroll.trailingAnchor.constraint(equalTo: editorContainer.trailingAnchor),
             editorScroll.bottomAnchor.constraint(equalTo: editorContainer.bottomAnchor)
@@ -567,8 +715,7 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         editMenu.addItem(registerMenuItem(
             for: .findInCurrentSlip,
             title: "Find in Current Slip…",
-            action: #selector(NSTextView.performFindPanelAction(_:)),
-            tag: Int(NSFindPanelAction.showFindPanel.rawValue)
+            action: #selector(handleShowFindAndReplace(_:))
         ))
         editMenu.addItem(registerMenuItem(
             for: .masterBooleanSearchAllSlips,
@@ -1326,8 +1473,164 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         }
     }
 
+    @objc private func handleShowFindAndReplace(_ sender: Any?) {
+        if !mainWindow.isVisible {
+            mainWindow.makeKeyAndOrderFront(nil)
+        }
+        // Pre-populate Find field with currently selected single-line text if any.
+        let sel = editorTextView.selectedRange()
+        let nsText = editorTextView.string as NSString
+        if sel.length > 0, NSMaxRange(sel) <= nsText.length {
+            let selectedText = nsText.substring(with: sel)
+            if !selectedText.contains("\n") && !selectedText.contains("\r") {
+                findInputField.stringValue = selectedText
+            }
+        }
+        findReplaceBar.isHidden = false
+        editorScrollTopToBannerConstraint.isActive = false
+        editorScrollTopToFindBarConstraint.isActive = true
+        refreshMonochromeChrome(isDark: isEffectiveDarkAppearance())
+        updateFindMatches(selectNearest: true)
+        mainWindow.makeFirstResponder(findInputField)
+        findInputField.selectText(nil)
+    }
+
+    @objc private func handleCloseFindAndReplace(_ sender: Any?) {
+        findCloseButton?.flashClickedTick()
+        findReplaceBar.isHidden = true
+        editorScrollTopToFindBarConstraint.isActive = false
+        editorScrollTopToBannerConstraint.isActive = true
+        mainWindow.makeFirstResponder(editorTextView)
+    }
+
+    @objc private func handleToggleFindCaseSensitive(_ sender: Any?) {
+        isFindCaseSensitive.toggle()
+        findCaseSensitiveButton?.setTickActive(isFindCaseSensitive)
+        updateFindMatches(selectNearest: true)
+    }
+
+    @objc private func handleFindNextMatch(_ sender: Any?) {
+        findNextButton?.flashClickedTick()
+        let query = findInputField.stringValue
+        currentFindMatches = NoteFindReplaceEngine.matchRanges(
+            of: query,
+            in: editorTextView.string,
+            caseSensitive: isFindCaseSensitive
+        )
+        guard let idx = NoteFindReplaceEngine.nextMatchIndex(in: currentFindMatches, afterSelection: editorTextView.selectedRange()) else {
+            findMatchCountLabel.stringValue = "0 of 0"
+            return
+        }
+        selectFindMatch(at: idx)
+    }
+
+    @objc private func handleFindPreviousMatch(_ sender: Any?) {
+        findPreviousButton?.flashClickedTick()
+        let query = findInputField.stringValue
+        currentFindMatches = NoteFindReplaceEngine.matchRanges(
+            of: query,
+            in: editorTextView.string,
+            caseSensitive: isFindCaseSensitive
+        )
+        guard let idx = NoteFindReplaceEngine.previousMatchIndex(in: currentFindMatches, beforeSelection: editorTextView.selectedRange()) else {
+            findMatchCountLabel.stringValue = "0 of 0"
+            return
+        }
+        selectFindMatch(at: idx)
+    }
+
+    @objc private func handleReplaceCurrentMatch(_ sender: Any?) {
+        replaceOneButton?.flashClickedTick()
+        let query = findInputField.stringValue
+        guard !query.isEmpty else { return }
+        let replacement = replaceInputField.stringValue
+        let currentSel = editorTextView.selectedRange()
+
+        if !NoteFindReplaceEngine.selectionMatchesQuery(currentSel, query: query, in: editorTextView.string, caseSensitive: isFindCaseSensitive) {
+            handleFindNextMatch(nil)
+            return
+        }
+
+        if editorTextView.shouldChangeText(in: currentSel, replacementString: replacement) {
+            editorTextView.replaceCharacters(in: currentSel, with: replacement)
+            editorTextView.didChangeText()
+            let afterReplacement = NSRange(location: currentSel.location + (replacement as NSString).length, length: 0)
+            editorTextView.setSelectedRange(afterReplacement)
+            updateFindMatches(selectNearest: true)
+        }
+    }
+
+    @objc private func handleReplaceAllMatches(_ sender: Any?) {
+        replaceAllButton?.flashClickedTick()
+        let query = findInputField.stringValue
+        guard !query.isEmpty else { return }
+        let replacement = replaceInputField.stringValue
+        let currentText = editorTextView.string
+        let result = NoteFindReplaceEngine.replacingAll(
+            of: query,
+            with: replacement,
+            in: currentText,
+            caseSensitive: isFindCaseSensitive
+        )
+        guard result.replacedCount > 0 else {
+            findMatchCountLabel.stringValue = "0 of 0"
+            return
+        }
+
+        let fullRange = NSRange(location: 0, length: (currentText as NSString).length)
+        if editorTextView.shouldChangeText(in: fullRange, replacementString: result.updatedText) {
+            editorTextView.replaceCharacters(in: fullRange, with: result.updatedText)
+            editorTextView.didChangeText()
+            currentFindMatches = NoteFindReplaceEngine.matchRanges(
+                of: query,
+                in: editorTextView.string,
+                caseSensitive: isFindCaseSensitive
+            )
+            findMatchCountLabel.stringValue = "Replaced \(result.replacedCount)"
+        }
+    }
+
+    private func updateFindMatches(selectNearest: Bool) {
+        guard let findField = findInputField, let countLabel = findMatchCountLabel else { return }
+        let query = findField.stringValue
+        currentFindMatches = NoteFindReplaceEngine.matchRanges(
+            of: query,
+            in: editorTextView.string,
+            caseSensitive: isFindCaseSensitive
+        )
+        guard !currentFindMatches.isEmpty else {
+            countLabel.stringValue = "0 of 0"
+            return
+        }
+        let sel = editorTextView.selectedRange()
+        if let exactIdx = currentFindMatches.firstIndex(of: sel) {
+            countLabel.stringValue = "\(exactIdx + 1) of \(currentFindMatches.count)"
+            return
+        }
+        if selectNearest {
+            let anchor = NSRange(location: sel.location, length: 0)
+            if let idx = NoteFindReplaceEngine.nextMatchIndex(in: currentFindMatches, afterSelection: anchor) {
+                selectFindMatch(at: idx)
+            }
+        } else {
+            countLabel.stringValue = "0 of \(currentFindMatches.count)"
+        }
+    }
+
+    private func selectFindMatch(at index: Int) {
+        guard currentFindMatches.indices.contains(index) else { return }
+        let range = currentFindMatches[index]
+        editorTextView.setSelectedRange(range)
+        editorTextView.scrollRangeToVisible(range)
+        editorTextView.showFindIndicator(for: range)
+        findMatchCountLabel.stringValue = "\(index + 1) of \(currentFindMatches.count)"
+    }
+
     private func updateLiveWordAndCharacterCount() {
         editorLineNumberRulerView?.refreshLineNumbers()
+        if let bar = findReplaceBar, !bar.isHidden {
+            updateFindMatches(selectNearest: false)
+        }
         guard let label = sidebarStatusBarLabel else { return }
         let text = editorTextView?.string ?? ""
         label.stringValue = NoteStatsCounter.formattedStatusText(for: text)
@@ -1350,6 +1653,21 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
         sidebarStatusBarDivider?.layer?.backgroundColor = outlineCG
         sidebarStatusBarLabel?.textColor = isDark ? .white : .black
         editorLineNumberRulerView?.applyMonochromeStyle(isDark: isDark)
+        findReplaceBar?.layer?.backgroundColor = bgCG
+        findReplaceDivider?.layer?.backgroundColor = outlineCG
+        findMatchCountLabel?.textColor = isDark ? .white : .black
+        for field in [findInputField, replaceInputField].compactMap({ $0 }) {
+            field.backgroundColor = isDark ? .black : .white
+            field.textColor = isDark ? .white : .black
+            field.layer?.backgroundColor = bgCG
+            field.layer?.borderColor = outlineCG
+        }
+        findPreviousButton?.applyMonochromeStyle(isDark: isDark)
+        findNextButton?.applyMonochromeStyle(isDark: isDark)
+        findCaseSensitiveButton?.applyMonochromeStyle(isDark: isDark)
+        findCloseButton?.applyMonochromeStyle(isDark: isDark)
+        replaceOneButton?.applyMonochromeStyle(isDark: isDark)
+        replaceAllButton?.applyMonochromeStyle(isDark: isDark)
         createNewNoteButton?.applyMonochromeStyle(isDark: isDark)
         foldersButton?.applyMonochromeStyle(isDark: isDark)
         pinnedButton?.applyMonochromeStyle(isDark: isDark)
@@ -2017,14 +2335,49 @@ final class TockslipApplicationDelegate: NSObject, NSApplicationDelegate, NSWind
     // MARK: - Master Search Box & Table Views
 
     func controlTextDidChange(_ obj: Notification) {
+        if let field = obj.object as? NSTextField {
+            if field === findInputField {
+                updateFindMatches(selectNearest: true)
+                return
+            }
+            if field === replaceInputField {
+                return
+            }
+        }
         refreshNotesList(synchronous: false)
     }
 
-    /// Gate 20 & WCAG 2.2 AA Keyboard Ergonomics on Master Search Box:
-    /// - `Esc`: clears active query immediately, or returns focus to editor body when already empty.
-    /// - `Return`: opens the top matching slip and places focus directly in the note body.
+    /// Gate 20 & WCAG 2.2 AA Keyboard Ergonomics on Master Search Box & Find/Replace Bar:
+    /// - `Esc`: clears active query immediately, or closes Find & Replace bar / returns focus to editor body.
+    /// - `Return`: opens the top matching slip, or advances Find / triggers Replace.
     /// - `Down Arrow`: moves keyboard selection into the filtered chronological notes list.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === findInputField {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                handleCloseFindAndReplace(nil)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    handleFindPreviousMatch(nil)
+                } else {
+                    handleFindNextMatch(nil)
+                }
+                return true
+            }
+            return false
+        }
+        if control === replaceInputField {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                handleCloseFindAndReplace(nil)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                handleReplaceCurrentMatch(nil)
+                return true
+            }
+            return false
+        }
         guard control === masterSearchField else { return false }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             if !masterSearchField.stringValue.isEmpty {
